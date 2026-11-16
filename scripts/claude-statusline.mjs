@@ -10,9 +10,29 @@
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+/**
+ * Write then rename. On Windows the rename fails while a reader or another session holds the
+ * target, and the temp file used to stay behind (over a hundred of them had piled up). A failed
+ * attempt now removes its temp file; the next status refresh records the same numbers again.
+ */
+function writeAtomic(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Never written, or already gone.
+    }
+    throw error;
+  }
+}
 
 const dataDir = process.argv[2];
 
@@ -36,9 +56,7 @@ try {
       sevenDay: limits.seven_day ?? null,
     };
     // Write then rename: a reader never sees half a file, and parallel sessions just take turns.
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, JSON.stringify(record));
-    renameSync(temp, file);
+    writeAtomic(file, JSON.stringify(record));
     // Attribute usage to the login in use now: Claude Code re-reads its credentials file while it
     // runs, so after an account switch a session started on one login reports the next one's
     // usage. The token it was started with (argv[3]) is only the fallback (PM-395).
@@ -56,9 +74,7 @@ try {
       const folder = path.join(dataDir, 'claude-account-usage', identity);
       mkdirSync(folder, { recursive: true });
       const accountFile = path.join(folder, 'claude-limits.json');
-      const accountTemp = `${accountFile}.${process.pid}.tmp`;
-      writeFileSync(accountTemp, JSON.stringify(record));
-      renameSync(accountTemp, accountFile);
+      writeAtomic(accountFile, JSON.stringify(record));
     }
   }
 } catch {

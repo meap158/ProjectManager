@@ -38,7 +38,9 @@ try {
           event: typeof event === 'string' ? event : null,
           notificationType: typeof notificationType === 'string' ? notificationType : null,
         }),
-        signal: AbortSignal.timeout(5_000),
+        // Claude waits for this hook before it submits a prompt, so a stalled server must not
+        // hold the prompt for long. A missed report is repaired by the next event.
+        signal: AbortSignal.timeout(2_000),
         redirect: 'error',
       });
     }
