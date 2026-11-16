@@ -234,6 +234,40 @@ describe('chip contrast', () => {
   const desk = (tasks: unknown[]) =>
     renderDesk({ config: loadConfig(os.tmpdir()).config, tasks: tasks as never, stamp: 'x' });
 
+  it('marks a roadmap Draft only when it says so about itself', () => {
+    const table = '\n## Phases\n\n| Phase | Status |\n| --- | --- |\n| 1. A | Done |\n';
+    expect(parseRoadmap(`# Roadmap\n\nBuilt from a draft source note.\n${table}`).draft).toBe(
+      false,
+    );
+    expect(parseRoadmap(`# Roadmap (Draft)\n${table}`).draft).toBe(true);
+    expect(parseRoadmap(`# Roadmap\n\n**Status:** Draft\n${table}`).draft).toBe(true);
+    expect(parseRoadmap(`# Roadmap\n\nDRAFT\n${table}`).draft).toBe(true);
+    expect(parseRoadmap(`# Roadmap\n\nStatus: confirmed by the owner\n${table}`).draft).toBe(false);
+  });
+
+  it('finds the status column in any case and does not show it twice', () => {
+    const md =
+      '# Roadmap\n\n## Phases\n\n| Phase | Delivers | STATUS |\n| --- | --- | --- |\n| 1. A | x | Done |\n| 2. B | y | Not started |\n';
+    const roadmap = parseRoadmap(md);
+    expect(roadmap.done).toBe(1);
+    expect(roadmap.phases[0]!.status).toBe('Done');
+    const html = renderRoadmap({ config: loadConfig(os.tmpdir()).config, roadmap, stamp: 'x' });
+    expect(html).toContain('<dt>Delivers</dt>');
+    expect(html).not.toContain('<dt>STATUS</dt>');
+    // No status header at all: the last column is the status.
+    const last = parseRoadmap(
+      '# R\n\n## Phases\n\n| Phase | Delivers | State |\n| --- | --- | --- |\n| 1. A | x | Done |\n',
+    );
+    expect(last.done).toBe(1);
+  });
+
+  it('tells projects without package.json how to run it', () => {
+    const out: string[] = [];
+    run([], path.join(tmp, 'nowhere'), (line: string) => void out.push(line));
+    expect(out.join('\n')).toContain('node scripts/owner-pages.mjs --init');
+    expect(out.join('\n')).not.toContain('npm run');
+  });
+
   it('gives the header brand link a 44 px touch target', () => {
     const html = desk([task()]);
     expect(html).toMatch(/\.brand \{[^}]*display: inline-flex[^}]*min-height: 44px/);

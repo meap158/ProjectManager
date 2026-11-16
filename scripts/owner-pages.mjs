@@ -2,9 +2,9 @@
 // Owner Pages (owner pages standard, goal 2): the pages the owner reads, built from the project's
 // own data into a local folder (ProjectManager: the git-ignored `References/owner-pages/`).
 //
-//   npm run owner:pages           write index.html, owner-desk.html and roadmap.html
-//   npm run owner:pages -- --init write an empty owner-desk.json and a starter config
-//   npm run owner:pages -- --check validate the data and the page sizes, write nothing
+//   node scripts/owner-pages.mjs           write index.html, owner-desk.html and roadmap.html
+//   node scripts/owner-pages.mjs --init    write an empty owner-desk.json and a starter config
+//   node scripts/owner-pages.mjs --check   validate the data and the page sizes, write nothing
 //
 // Every project's pages read the same way: a hub with a "Needs you now" strip, the Owner desk
 // grouped by urgency with Completed folded, and a Roadmap summary. Each project keeps its own
@@ -411,6 +411,19 @@ const cells = (line) =>
     .split('|')
     .map((c) => c.trim());
 
+/**
+ * Draft only when the roadmap says so about itself: a heading with the word, a "Status: Draft"
+ * style line, or a line that is just "Draft". A passing mention ("drafted from ...") does not count.
+ */
+export function isDraft(lines) {
+  return lines.some(
+    (line) =>
+      /^#{1,3}\s.*\bdraft\b/i.test(line) ||
+      /^[>*_\s-]*(status|state)[*_\s]*[:=-][*_\s]*draft\b/i.test(line) ||
+      /^[>*_\s]*draft[*_\s.!]*$/i.test(line),
+  );
+}
+
 /** The phases table and the vision out of ROADMAP.md (null when the file has no phase table). */
 export function parseRoadmap(markdown) {
   const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -426,12 +439,7 @@ export function parseRoadmap(markdown) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .trim();
   const table = section('Phases').filter((l) => l.trim().startsWith('|'));
-  const head = (lines
-    .slice(0, 40)
-    .join('\n')
-    .match(/\bdraft\b/i) ?? [])[0]
-    ? true
-    : false;
+  const head = isDraft(lines.slice(0, 40));
   const base = {
     title: (lines.find((l) => /^#\s/.test(l)) ?? '# Roadmap').replace(/^#\s+/, ''),
     vision,
@@ -439,11 +447,21 @@ export function parseRoadmap(markdown) {
   };
   if (table.length < 3) return { ...base, phases: [], done: 0 };
   const header = cells(table[0]);
+  // The status column is the one headed "Status" in any letter case (or "Status (...)"), else the last.
+  const found = header.findIndex((h) => /^status\b/i.test(h));
+  const statusAt = found >= 0 ? found : header.length - 1;
   const phases = table.slice(2).map((row) => {
     const values = cells(row);
     const fields = Object.fromEntries(header.map((h, i) => [h, values[i] ?? '']));
-    const status = fields.Status ?? values[values.length - 1] ?? '';
-    return { name: values[0] ?? '', fields, header, status, done: /^done\b/i.test(status) };
+    const status = values[statusAt] ?? '';
+    return {
+      name: values[0] ?? '',
+      fields,
+      header,
+      statusHeader: header[statusAt],
+      status,
+      done: /^done\b/i.test(status),
+    };
   });
   return { ...base, phases, done: phases.filter((p) => p.done).length };
 }
@@ -455,7 +473,7 @@ export function renderRoadmap({ config, roadmap, stamp }) {
     .map((p, i) => {
       const rows = p.header
         .slice(1)
-        .filter((h) => h !== 'Status' && p.fields[h])
+        .filter((h) => h !== p.statusHeader && p.fields[h])
         .map((h) => `<dt>${esc(h)}</dt><dd>${linkify(p.fields[h])}</dd>`)
         .join('');
       return (
@@ -580,7 +598,7 @@ export function run(argv = process.argv.slice(2), rootDir = root, log = console.
     return (log(`Wrote an empty ${dataFile}`), 0);
   }
   if (!existsSync(dataFile)) {
-    log(`No ${dataFile}. Run "npm run owner:pages -- --init" to start an empty desk.`);
+    log(`No ${dataFile}. Run "node scripts/owner-pages.mjs --init" to start an empty desk.`);
     return 1;
   }
   let data;
