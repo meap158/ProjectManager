@@ -293,6 +293,15 @@ describe('chip contrast', () => {
     expect(html).toContain('summary::-webkit-details-marker { display: none; }');
   });
 
+  it('makes the focused skip link a 44 px target', () => {
+    const html = renderDesk({
+      config: loadConfig(os.tmpdir()).config,
+      tasks: [] as never,
+      stamp: 'x',
+    });
+    expect(html).toMatch(/\.skip \{[^}]*display: inline-flex[^}]*min-height: 44px/);
+  });
+
   it('tells projects without package.json how to run it', () => {
     const out: string[] = [];
     run([], path.join(tmp, 'nowhere'), (line: string) => void out.push(line));

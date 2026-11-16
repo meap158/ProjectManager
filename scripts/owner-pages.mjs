@@ -223,7 +223,7 @@ html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--font-sans); }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.skip { position: absolute; left: 8px; top: -60px; padding: 10px 14px; background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); z-index: 10; }
+.skip { position: absolute; left: 8px; top: -60px; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); z-index: 10; }
 .skip:focus { top: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .topbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
