@@ -231,6 +231,26 @@ describe('chip contrast', () => {
     }
   });
 
+  const desk = (tasks: unknown[]) =>
+    renderDesk({ config: loadConfig(os.tmpdir()).config, tasks: tasks as never, stamp: 'x' });
+
+  it('gives the header brand link a 44 px touch target', () => {
+    const html = desk([task()]);
+    expect(html).toMatch(/\.brand \{[^}]*display: inline-flex[^}]*min-height: 44px/);
+    // The phone rule must not shrink it again.
+    expect(html).not.toMatch(/\.brand \{[^}]*min-height: (?!44px)\d+px/);
+  });
+
+  it('keeps heading order: h1, then a group h2 above each task h3', () => {
+    const html = desk([task({ id: 'DT-001', blocking: true }), task({ id: 'DT-002' })]);
+    const levels = [...html.matchAll(/<h([1-3])\b/g)].map((m) => Number(m[1]));
+    expect(levels[0]).toBe(1);
+    for (let i = 1; i < levels.length; i++)
+      expect(levels[i]! - levels[i - 1]!).toBeLessThanOrEqual(1);
+    expect(html).toContain('<h2 class="g-title">Blocking now</h2>');
+    expect(html).not.toContain('<span class="g-title">');
+  });
+
   it('takes the chip text colours from tokens a project can override', () => {
     const html = renderDesk({
       config: { ...loadConfig(os.tmpdir()).config },

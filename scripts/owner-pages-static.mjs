@@ -214,7 +214,7 @@ export function renderDeskBody(tasks, { nextLabel, completedShown = COMPLETED_SH
       const omitted = g.tasks.length - shown.length;
       return (
         `<details class="group g-${g.key}" data-group="${g.key}"${folded ? '' : ' open'}>` +
-        `<summary><span class="g-title">${esc(g.title)}</span> <span class="g-count" data-total="${g.tasks.length}">${g.tasks.length}</span></summary>` +
+        `<summary><h2 class="g-title">${esc(g.title)}</h2> <span class="g-count" data-total="${g.tasks.length}">${g.tasks.length}</span></summary>` +
         shown.map(renderTask).join('') +
         (omitted > 0
           ? `<p class="note">${omitted} older completed task${omitted === 1 ? '' : 's'} not shown here. They stay in the desk's data file.</p>`

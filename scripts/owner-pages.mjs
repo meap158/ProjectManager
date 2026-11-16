@@ -227,7 +227,7 @@ a { color: var(--accent); text-underline-offset: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .topbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
   padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
-.brand { color: var(--text); font-weight: 650; text-decoration: none; margin-right: 4px; }
+.brand { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); font-weight: 650; text-decoration: none; margin-right: 4px; }
 .topbar nav { display: flex; flex: 1; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .topbar nav a, .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 999px;
   color: var(--text-2); text-decoration: none; font-weight: 550; }
@@ -256,6 +256,7 @@ footer { max-width: 920px; margin: 0 auto; padding: 0 16px 40px; font-size: 12.5
 .group { margin: 16px 0; }
 .group > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px; cursor: pointer; font-size: 17px; font-weight: 650; }
 .g-count { padding: 0 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; }
+.g-title { margin: 0; font-size: inherit; font-weight: inherit; }
 .g-blocking > summary .g-title { color: var(--danger); }
 .task { margin: 10px 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .task.blocking { border-color: var(--danger); }
@@ -289,7 +290,7 @@ a.card b { color: var(--accent); font-size: 16px; }
 .phase.current { border-color: var(--accent); }
 code { font-family: var(--font-mono); font-size: 13px; padding: 1px 5px; background: var(--surface-2); border-radius: var(--radius-sm); }
 @media (max-width: 560px) {
-  main { padding-top: 16px; } .brand { flex-basis: 100%; min-height: 36px; display: flex; align-items: center; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
+  main { padding-top: 16px; } .brand { flex-basis: 100%; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
   .task dl, .phase-body dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .task dt, .phase-body dt { margin-top: 8px; }
 }
 @media print { .topbar, .filters, .skip, .tick { display: none; } .group > * { break-inside: avoid; } }`;
