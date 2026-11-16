@@ -61,7 +61,7 @@ import type {
   CodexAccountsState,
 } from '../../shared/types.js';
 import { isTerminalReport, stripTerminalReports } from '../../shared/terminalReports.js';
-import { draftKeyEffect, emptyClaudeInput } from './drafting.js';
+import { draftKeyEffect, emptyAgentInput } from './drafting.js';
 import { sessionLabel as formatSessionLabel } from '../../shared/sessionLabel.js';
 import { boardConnection, boardTaskNote } from '../boardMcp.js';
 import { withAttachments, listAttachments, cardAttachmentsDir } from '../attachments.js';
@@ -3924,10 +3924,9 @@ export class AgentSupervisor {
     if (
       draftAt &&
       quiet &&
-      row.provider_id === 'claude' &&
       Date.now() - draftAt >= 500 &&
       diskLogBytes > (this.draftLogSize.get(row.id) ?? Infinity) &&
-      emptyClaudeInput(this.sessionScreen(row.id, 4000) ?? '')
+      emptyAgentInput(row.provider_id, this.sessionScreen(row.id, 4000) ?? '')
     ) {
       this.draftKeystroke.delete(row.id);
       this.draftLogSize.delete(row.id);

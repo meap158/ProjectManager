@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { OrchestratorConfig } from '../../../shared/orchestrator';
 import type { AgentSession } from '../../../shared/types';
 import { OrchestratorChat } from './OrchestratorChat';
+import { DRAFT_REFUSAL } from '../../../shared/drafting';
 import { api } from '../api';
 vi.mock('../api', () => ({
   api: {
@@ -31,6 +32,27 @@ vi.mock('./OrchestratorTerminal', () => ({
 afterEach(() => {
   cleanup();
   localStorage.clear();
+});
+it('removes an old draft refusal after a fresh session update confirms input is clear', async () => {
+  const current = {
+    id: 185,
+    name: 'Chat',
+    status: 'running',
+    lastKeyAt: new Date().toISOString(),
+  } as AgentSession;
+  const props = {
+    instance: { id: 'master', name: 'Master' } as OrchestratorConfig,
+    disabled: false,
+    onChanged: vi.fn(),
+  };
+  vi.mocked(api.checkOrchestrator).mockRejectedValueOnce(new Error(DRAFT_REFUSAL));
+  const view = render(<OrchestratorChat {...props} session={current} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Everything pending' }));
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', DRAFT_REFUSAL);
+  view.rerender(<OrchestratorChat {...props} session={{ ...current }} />);
+  expect(screen.getByRole('alert')).toBeDefined();
+  view.rerender(<OrchestratorChat {...props} session={{ ...current, lastKeyAt: null }} />);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 it('opens and hides master chat inline without navigating to Agents or stopping it', async () => {
   const changed = vi.fn();

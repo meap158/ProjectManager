@@ -79,6 +79,10 @@ Project Agents uses the selected-session shortcuts from Settings, including Cont
 Stop/Start, Delete and Open in workspace. Alt+1 focuses its CLI; Alt+Enter toggles fullscreen while
 focus is in that pane. Editing fields, open dialogs, repeated keys and IME composition keep their keys.
 The visible orchestrator chat also uses the configured Continue shortcut through its Continue button.
+Draft warnings reconcile from fresh, complete empty input regions across supported CLIs. Partial
+screens and multiline drafts keep their protection.
+An old orchestrator draft-refusal banner clears when fresh session state confirms the input is clear
+or its hold expires; unrelated errors remain visible.
 
 The orchestrator terminal composer is one bordered field with an integrated Send icon and a separate
 keyboard hint. It grows to 160px, uses a 44px mobile Send target and 16px mobile input text, and keeps

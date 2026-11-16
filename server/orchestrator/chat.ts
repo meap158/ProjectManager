@@ -90,10 +90,7 @@ import type { OrchestratorService } from './service.js';
 import { type SopStore, checkProject, sopCardText, sopInfo, sopReport } from '../sops.js';
 import { sessionLabel } from '../../shared/sessionLabel.js';
 import { ownerDrafting } from '../agents/drafting.js';
-
-/** A check or card would be typed into the owner's half-written message and send it (PM-726). */
-const DRAFT_REFUSAL =
-  "You have unsent text in the chat's input box. Send or clear it first, or type in the box below the chat.";
+import { DRAFT_REFUSAL } from '../../shared/drafting.js';
 
 // An orchestrator's own chat CLI (PM-89). The user talks to it like any agent terminal;
 // it knows the orchestrator's projects (a briefing file in its own folder, written at every open) and

@@ -177,6 +177,11 @@ anything.
 
 ## Gotchas
 
+- PM-988: all supported agents reconcile stale draft flags from complete provider-specific empty
+  input regions using quiet-state, newer-output and redraw guards. Partial screens, bare Codex
+  prompts and multiline drafts remain protected. Unknown providers must never imply empty input.
+  Draft-refusal banners follow fresh session state and the shared draft hold; unrelated errors stay.
+
 - PM-771: the visible orchestrator terminal shares the configured Continue shortcut. Route it
   through SessionContinue and preserve text-field, dialog, repeat, IME and disabled-fieldset guards.
 

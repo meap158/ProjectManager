@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_LABELS, ProviderIcon } from './icons';
 import { Dropdown } from './Dropdown';
 import { OrchestratorTerminal } from './OrchestratorTerminal';
 import { api } from '../api';
 import type { AgentSession } from '../../../shared/types';
+import { DRAFT_REFUSAL, ownerDrafting } from '../../../shared/drafting';
 import { Link } from 'react-router';
 import { serialPoll } from '../lib/serialPoll';
 import type { OrchestratorChatWork, OrchestratorConfig } from '../../../shared/orchestrator';
@@ -119,6 +120,7 @@ export function OrchestratorChat({
   };
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const refusalSession = useRef<AgentSession | null>(null);
   const [sent, setSent] = useState<{ sessionId: number; label: string } | null>(null);
   const busy = disabled || working !== null;
   const run = async (key: string, action: () => Promise<void>) => {
@@ -128,6 +130,7 @@ export function OrchestratorChat({
     try {
       await action();
     } catch (e) {
+      refusalSession.current = activeSession;
       setError((e as Error).message);
     } finally {
       setWorking(null);
@@ -155,6 +158,17 @@ export function OrchestratorChat({
     });
   const activeSession =
     opened && session?.id === opened.id && session !== openedFrom ? session : (opened ?? session);
+  useEffect(() => {
+    if (error !== DRAFT_REFUSAL || !activeSession) return;
+    if (activeSession !== refusalSession.current && !ownerDrafting(activeSession)) {
+      setError('');
+      return;
+    }
+    const timer = setInterval(() => {
+      if (activeSession.lastKeyAt && !ownerDrafting(activeSession)) setError('');
+    }, 500);
+    return () => clearInterval(timer);
+  }, [error, activeSession]);
   const [currentWork, setCurrentWork] = useState<OrchestratorChatWork | null>(null);
   const progressSessionId = activeSession?.id;
   const progressSessionStatus = activeSession?.status;

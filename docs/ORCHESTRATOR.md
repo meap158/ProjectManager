@@ -66,6 +66,12 @@ message would join it and send both. Two things prevent that:
   after that, automatic checks, worker messages in both directions, session supervision's
   continuations and `/rename` wait, and the chat's own Check, Follow up and Send card refuse with a
   message. `message_worker` refuses too, or queues with `queue: true`. Sending the line clears it.
+  Claude, Codex, Antigravity, Grok and OpenCode also reconcile stale flags when a fresh screen
+  proves their complete current input region is empty. This requires a quiet session, newer output
+  after the last editing key and a 500 ms redraw grace period. Partial or ambiguous screens and
+  multiline drafts remain protected.
+  A draft-refusal banner clears after a fresh session update confirms the draft is gone, or when
+  the same server-side draft hold expires. Other errors stay visible.
 
 Claude Code also documents "channels" (an MCP server pushing a message into a running session
 without typing). They are a research preview that needs a launch flag with a confirmation for a

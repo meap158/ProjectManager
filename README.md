@@ -361,6 +361,8 @@ selection, and <kbd>Alt</kbd>+<kbd>Shift</kbd> with <kbd>P</kbd> shows it in a p
 continues it, <kbd>R</kbd> restarts it, <kbd>S</kbd> stops or starts it and <kbd>D</kbd> deletes it
 (after asking). Change any of them under **Settings > Keyboard shortcuts**.
 The Continue shortcut also targets the visible orchestrator chat, in CLI or Chat view.
+Fresh empty CLI input regions clear stale draft flags across the supported agents; actual drafts remain protected.
+The orchestrator removes old refusal banners when a fresh session update clears the draft or its hold expires.
 In a project's **Agents** tab, <kbd>Alt</kbd>+<kbd>1</kbd> focuses the CLI and
 <kbd>Alt</kbd>+<kbd>Enter</kbd> toggles fullscreen.
 
