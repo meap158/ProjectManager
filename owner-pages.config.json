@@ -1,0 +1,6 @@
+{
+  "project": "ProjectManager",
+  "purpose": "What ProjectManager needs from you, in one place.",
+  "ticksKey": "pm.owner-desk.ticks",
+  "notBuilt": "QA scorecard and Feature parity are not built for this project: they grade offerings based on existing products, and ProjectManager has none."
+}

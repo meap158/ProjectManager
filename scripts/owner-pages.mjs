@@ -1,45 +1,47 @@
 #!/usr/bin/env node
-// Owner Pages: the pages the owner reads, built into the git-ignored `References/owner-pages/`.
+// Owner Pages (owner pages standard, goal 2): the pages the owner reads, built from the project's
+// own data into a local folder (ProjectManager: the git-ignored `References/owner-pages/`).
 //
-//   npm run owner:pages           write index.html and owner-desk.html from owner-desk.json
-//   npm run owner:pages -- --init write an empty owner-desk.json to start from
-//   npm run owner:pages -- --check validate owner-desk.json and print the counts, write nothing
+//   npm run owner:pages           write index.html, owner-desk.html and roadmap.html
+//   npm run owner:pages -- --init write an empty owner-desk.json and a starter config
+//   npm run owner:pages -- --check validate the data and the page sizes, write nothing
 //
-// The Owner Desk lists work only a person can do: accounts, credentials, approvals, real-device
-// checks and decisions. Its data is `References/owner-pages/owner-desk.json`. That file stays local
-// (References is git-ignored; ProjectManager's repository is public and the desk names the owner's
-// own accounts and devices), so unlike the standard's tracked data this one is local: see the
-// deviation recorded in CLAUDE.md. The generator, the schema and the design are tracked here.
+// Every project's pages read the same way: a hub with a "Needs you now" strip, the Owner desk
+// grouped by urgency with Completed folded, and a Roadmap summary. Each project keeps its own
+// look through `owner-pages.config.json` in its root (name, colours, fonts, extra pages).
 //
-// The pages use ProjectManager's design tokens (client/src/styles.css, DESIGN.md) in both themes
-// through one shared shell, work opened straight from the filesystem, and need no server.
-// QA scorecard and feature-parity pages are not generated: those grade offerings built on existing
-// products, and ProjectManager has none.
+// Portable: no dependencies. Copy this file and `owner-pages-static.mjs` into a project's
+// `scripts/` folder, add a config, and run it. The desk lists work only a person can do:
+// accounts, credentials, approvals, real-device checks and decisions. Generated HTML is never
+// edited by hand; the agent edits the data and rebuilds. The pages are UTF-8 (declared in every
+// page and written as UTF-8), work opened straight from the filesystem, and need no server.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { staticDesk } from './owner-pages-static.mjs';
+import {
+  COMPLETED_SHOWN,
+  PRIORITIES,
+  STATUSES,
+  esc,
+  isOpen,
+  linkify,
+  nextAction,
+  normalise,
+  renderDeskBody,
+  summary,
+} from './owner-pages-static.mjs';
 
-export const STATUSES = ['Not Started', 'In Progress', 'Blocked', 'Completed', 'Not Applicable'];
-export const PRIORITIES = ['High', 'Medium', 'Low'];
-const OPEN = new Set(['Not Started', 'In Progress', 'Blocked']);
-/** The key the owner's ticks were kept under; a page built before this one kept none. */
-export const TICKS_KEY = 'pm.owner-desk.ticks';
+export { STATUSES, PRIORITIES, isOpen, linkify, summary };
 
-const esc = (value) =>
-  String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+/** A page is trimmed or split above this size (about 200 KB), so it opens quickly on a phone. */
+export const PAGE_LIMIT = 200 * 1024;
 
-/** Escaped text with http(s) addresses made into links (the only markup a field can carry). */
-export function linkify(value) {
-  return esc(value).replace(
-    /https?:\/\/[^\s<]+[^\s<.,;:)'"]/g,
-    (url) => `<a href="${url}" target="_blank" rel="noreferrer noopener">${url}</a>`,
-  );
-}
+// ---- the data ---------------------------------------------------------------------------------
+
+/** UTF-8 read as Windows-1252 leaves marks like these ("â€”", "Â·") in the text. */
+const BROKEN_TEXT = /\u00e2\u20ac|\u00c2[\u00a0-\u00bf]|\u00c3[\u0080-\u00bf]/;
+
+const TEXT_FIELDS = ['title', 'why', 'accept', 'agent', 'deps', 'links', 'evidence', 'category'];
 
 /** Problems with the desk data, as readable lines (empty when it is fine). */
 export function validateDesk(data) {
@@ -54,227 +56,489 @@ export function validateDesk(data) {
         problems.push(`${at}: "${key}" is missing`);
     if (task?.id && seen.has(task.id)) problems.push(`${at}: the id is used twice`);
     seen.add(task?.id);
-    if (task?.status && !STATUSES.includes(task.status))
+    if (task?.status && !normalise(task.status, STATUSES))
       problems.push(`${at}: status must be one of ${STATUSES.join(', ')}`);
-    if (task?.priority && !PRIORITIES.includes(task.priority))
+    if (task?.priority && !normalise(task.priority, PRIORITIES))
       problems.push(`${at}: priority must be one of ${PRIORITIES.join(', ')}`);
     if (!Array.isArray(task?.steps) || task.steps.some((s) => typeof s !== 'string'))
       problems.push(`${at}: "steps" must be a list of text`);
-    if (task?.status === 'Completed' && !String(task.evidence ?? '').trim())
+    if (normalise(task?.status, STATUSES) === 'Completed' && !String(task.evidence ?? '').trim())
       problems.push(`${at}: a Completed task needs "evidence" (what showed it was done)`);
+    const text = [...TEXT_FIELDS.map((k) => task?.[k]), ...(task?.steps ?? [])].join('\n');
+    if (BROKEN_TEXT.test(text))
+      problems.push(
+        `${at}: the text has broken characters (UTF-8 read as Windows-1252); save the data file as UTF-8`,
+      );
   });
   return problems;
 }
 
-/** Tasks still waiting on the owner. */
-export const isOpen = (task) => OPEN.has(task.status);
+/** The tasks with their status and priority in the canonical form, and steps always a list. */
+export function cleanTasks(data) {
+  return data.tasks.map((t) => ({
+    ...t,
+    status: normalise(t.status, STATUSES) ?? t.status,
+    priority: normalise(t.priority, PRIORITIES) ?? t.priority,
+    steps: t.steps ?? [],
+  }));
+}
 
-export function summary(tasks) {
-  const count = (status) => tasks.filter((t) => t.status === status).length;
-  return {
-    pending: tasks.filter((t) => t.status === 'Not Started' || t.status === 'In Progress').length,
-    blocked: count('Blocked'),
-    completed: count('Completed'),
-    blocking: tasks.filter((t) => t.blocking && isOpen(t)).length,
-    total: tasks.length,
+// ---- the config: a project's own look and extra pages -----------------------------------------
+
+/** ProjectManager's tokens (client/src/styles.css, DESIGN.md): what a project gets by default. */
+const DEFAULT_DESIGN = {
+  fontSans: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  fontMono: "ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace",
+  light: {
+    bg: '#e9e8e3',
+    surface: '#f3f2ee',
+    'surface-2': '#eae9e4',
+    'surface-hover': '#e3e2dc',
+    border: '#d8d6cf',
+    'border-strong': '#c4c2ba',
+    text: '#0b0b0b',
+    'text-2': '#4d4c49',
+    'text-3': '#66655f',
+    accent: '#1f64b8',
+    'accent-text': '#ffffff',
+    'accent-soft': '#dde8f7',
+    danger: '#b82f2f',
+    'danger-soft': '#f5e1e0',
+    good: '#0b7a0b',
+    warn: '#8a5a00',
+  },
+  dark: {
+    bg: '#121211',
+    surface: '#1a1a19',
+    'surface-2': '#232321',
+    'surface-hover': '#2a2a28',
+    border: '#2e2e2b',
+    'border-strong': '#3d3d39',
+    text: '#e4e3dd',
+    'text-2': '#a8a79f',
+    'text-3': '#8f8e86',
+    accent: '#7fa8e0',
+    'accent-text': '#10161f',
+    'accent-soft': '#1d2633',
+    danger: '#e0807c',
+    'danger-soft': '#3a1d1d',
+    good: '#3fbf3f',
+    warn: '#d9a032',
+  },
+};
+
+const COLOUR = /^(#[0-9a-fA-F]{3,8}|(rgb|hsl|oklch|color-mix)a?\([-\w\s%.,/#()]*\))$/;
+const FONT = /^[\w\s,'"-]{1,200}$/;
+const SLUG = /^[a-z0-9._-]{1,60}$/i;
+
+/** Problems with a project's config (empty when it is fine). Colours and fonts become CSS. */
+export function validateConfig(config) {
+  if (config === null || typeof config !== 'object' || Array.isArray(config))
+    return ['owner-pages.config.json must be an object'];
+  const problems = [];
+  if (
+    config.project !== undefined &&
+    (typeof config.project !== 'string' || !config.project.trim())
+  )
+    problems.push('"project" must be the project name');
+  for (const mode of ['light', 'dark'])
+    for (const [name, value] of Object.entries(config.design?.[mode] ?? {})) {
+      if (!/^[a-z0-9-]{1,30}$/.test(name))
+        problems.push(`design.${mode}: "${name}" is not a token name`);
+      else if (typeof value !== 'string' || !COLOUR.test(value.trim()))
+        problems.push(`design.${mode}.${name}: "${value}" is not a colour`);
+    }
+  for (const key of ['fontSans', 'fontMono'])
+    if (config.design?.[key] !== undefined && !FONT.test(String(config.design[key])))
+      problems.push(`design.${key} has characters a font list does not use`);
+  if (config.ticksKey !== undefined && !SLUG.test(String(config.ticksKey)))
+    problems.push('"ticksKey" must be a short plain key, for example pm.owner-desk.ticks');
+  (config.pages ?? []).forEach((page, i) => {
+    if (!page?.file || !page?.title) problems.push(`pages[${i}] needs a "file" and a "title"`);
+    else if (/^\s*(javascript|data|vbscript):/i.test(page.file))
+      problems.push(`pages[${i}]: "${page.file}" is not a page address`);
+  });
+  return problems;
+}
+
+/** The config merged over the defaults. A missing file is fine: the defaults apply. */
+export function loadConfig(rootDir) {
+  const file = join(rootDir, 'owner-pages.config.json');
+  const base = {
+    project: 'Project',
+    purpose: 'What this project needs from you, in one place.',
+    nextLabel: 'Next',
+    outDir: join('References', 'owner-pages'),
+    dataFile: 'owner-desk.json',
+    localOnly: true,
+    notBuilt: 'QA scorecard and Feature parity are not built for this project.',
+    pages: [],
   };
+  if (!existsSync(file)) return { config: { ...base, design: DEFAULT_DESIGN }, problems: [] };
+  let given;
+  try {
+    given = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    return {
+      config: { ...base, design: DEFAULT_DESIGN },
+      problems: [`owner-pages.config.json is not valid JSON: ${error.message}`],
+    };
+  }
+  const problems = validateConfig(given);
+  const design = {
+    fontSans: given.design?.fontSans ?? DEFAULT_DESIGN.fontSans,
+    fontMono: given.design?.fontMono ?? DEFAULT_DESIGN.fontMono,
+    light: { ...DEFAULT_DESIGN.light, ...(given.design?.light ?? {}) },
+    dark: { ...DEFAULT_DESIGN.dark, ...(given.design?.dark ?? {}) },
+  };
+  return { config: { ...base, ...given, design }, problems };
 }
 
-// ---- the shared shell: ProjectManager's tokens, both themes, one stylesheet --------------------
+// ---- the shared shell: one stylesheet, a project's tokens, three themes -----------------------
 
-const TOKENS = `
-:root {
-  color-scheme: light;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
-  --bg: #e9e8e3; --surface: #f3f2ee; --surface-2: #eae9e4; --surface-hover: #e3e2dc;
-  --border: #d8d6cf; --border-strong: #c4c2ba;
-  --text: #0b0b0b; --text-2: #4d4c49; --text-3: #6e6d68;
-  --accent: #2a78d6; --accent-text: #ffffff; --accent-soft: #dde8f7;
-  --danger: #d03b3b; --danger-soft: #f5e1e0; --good: #0ca30c; --warn: #eda100; --focus: #2a78d6;
-  --radius-sm: 4px; --radius: 8px; --radius-lg: 12px;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.06);
+const tokenBlock = (tokens) =>
+  Object.entries(tokens)
+    .map(([k, v]) => `--${k}: ${v.trim()};`)
+    .join(' ');
+
+function tokensCss(design) {
+  const dark = tokenBlock(design.dark);
+  return `
+:root { color-scheme: light dark; --font-sans: ${design.fontSans}; --font-mono: ${design.fontMono};
+  ${tokenBlock(design.light)} --focus: var(--accent); --radius-sm: 4px; --radius: 8px; --radius-lg: 12px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.06); }
+:root[data-theme='light'] { color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { color-scheme: dark; ${dark} } }
+:root[data-theme='dark'] { color-scheme: dark; ${dark} }`;
 }
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --surface-hover: #2a2a28;
-  --border: #2e2e2b; --border-strong: #3d3d39;
-  --text: #e4e3dd; --text-2: #a8a79f; --text-3: #86857d;
-  --accent: #7fa8e0; --accent-text: #10161f; --accent-soft: #1d2633;
-  --danger: #e0807c; --danger-soft: #3a1d1d; --good: #3fbf3f; --warn: #c98500; --focus: #96b8e7;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-}`;
 
 const SHELL_CSS = `
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font-sans); }
-a { color: var(--accent); }
+html { -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--font-sans); }
+a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface);
-  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
-.topbar a.brand { color: var(--text); font-weight: 650; text-decoration: none; }
-.topbar nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
-.topbar nav a { padding: 4px 10px; border-radius: 999px; color: var(--text-2); text-decoration: none; font-weight: 550; }
+.skip { position: absolute; left: 8px; top: -60px; padding: 10px 14px; background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); z-index: 10; }
+.skip:focus { top: 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.topbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { color: var(--text); font-weight: 650; text-decoration: none; margin-right: 4px; }
+.topbar nav { display: flex; flex: 1; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.topbar nav a, .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 999px;
+  color: var(--text-2); text-decoration: none; font-weight: 550; }
 .topbar nav a[aria-current='page'] { background: var(--accent-soft); color: var(--text); }
 .topbar nav a:hover { background: var(--surface-hover); }
-button, select, input { font: inherit; color: var(--text); }
-.btn { padding: 4px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-  background: var(--surface); cursor: pointer; }
+.btn { font: inherit; font-weight: 550; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
 .btn:hover { background: var(--surface-hover); }
-main { max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.01em; }
-.lede, .note, .meta, .empty { color: var(--text-2); }
-.note { font-size: 13px; max-width: 70ch; }
-.tiles { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 16px; min-width: 110px; }
-.tile b { display: block; font-size: 22px; line-height: 1.2; }
-.tile.alert { border-color: var(--danger); background: var(--danger-soft); }
-.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 8px 0 4px; }
-.filters label { display: grid; gap: 2px; font-size: 12px; color: var(--text-3); }
-.filters select, .filters input { padding: 5px 8px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
-.task { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; box-shadow: var(--shadow); }
+button, select, input { font: inherit; color: var(--text); }
+main { max-width: 920px; margin: 0 auto; padding: 24px 16px 40px; }
+h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; }
+h2 { margin: 28px 0 8px; font-size: 18px; }
+.lede, .note, .empty, footer { color: var(--text-2); }
+.note { font-size: 13.5px; max-width: 70ch; }
+footer { max-width: 920px; margin: 0 auto; padding: 0 16px 40px; font-size: 12.5px; }
+.tiles { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
+.tile { min-width: 110px; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-2); }
+.tile b { display: block; color: var(--text); font-size: 24px; line-height: 1.2; }
+.strip { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
+.strip.alert { border-left-color: var(--danger); background: var(--danger-soft); }
+.strip h2 { margin: 0 0 4px; font-size: 16px; }
+.strip p { margin: 4px 0; }
+.next { margin: 4px 0 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 12px 0; }
+.filters label { display: grid; gap: 2px; font-size: 12.5px; color: var(--text-3); }
+.filters select, .filters input { min-height: 44px; padding: 0 10px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.group { margin: 16px 0; }
+.group > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px; cursor: pointer; font-size: 17px; font-weight: 650; }
+.g-count { padding: 0 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; }
+.g-blocking > summary .g-title { color: var(--danger); }
+.task { margin: 10px 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .task.blocking { border-color: var(--danger); }
-.task.done h3 { text-decoration: line-through; color: var(--text-3); }
-.task h3 { margin: 0 0 4px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.task .tick { margin-right: 4px; width: 16px; height: 16px; accent-color: var(--accent); }
-.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--surface-2); color: var(--text-2); }
+.task.ticked h3 { text-decoration: line-through; color: var(--text-3); }
+.task-head { display: flex; align-items: flex-start; gap: 4px; }
+.tick { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -8px 0 -8px -12px; cursor: pointer; }
+.tick input { width: 20px; height: 20px; accent-color: var(--accent); }
+.task h3 { margin: 0; padding-top: 4px; font-size: 16px; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
+.task-id { color: var(--text-3); font-weight: 600; margin-right: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.chip { display: inline-flex; gap: 4px; padding: 1px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 600; }
 .chip.blk { background: var(--danger); color: #fff; }
-.chip.st-Completed { background: var(--good); color: #fff; }
-.chip.st-Blocked { background: var(--danger-soft); color: var(--danger); }
-.chip.st-In\\ Progress { background: var(--accent-soft); color: var(--accent); }
-.meta { font-size: 12.5px; }
-.task p { margin: 8px 0; } .task ol { margin: 4px 0 8px; padding-left: 22px; }
-.task dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; font-size: 13px; }
-.task dt { color: var(--text-3); } .task dd { margin: 0; }
-.evidence { border-left: 3px solid var(--good); padding: 2px 10px; background: var(--surface-2); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 13px; }
+.chip.st[data-st='Completed'] { background: var(--good); color: #fff; }
+.chip.st[data-st='Blocked'] { background: var(--danger-soft); color: var(--danger); }
+.chip.st[data-st='In Progress'] { background: var(--accent-soft); color: var(--accent); }
+.task dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 8px 0 0; font-size: 14px; }
+.task dt { color: var(--text-3); font-weight: 600; }
+.task dd { margin: 0; overflow-wrap: anywhere; }
+.task ol { margin: 0; padding-left: 20px; }
+.evidence { padding: 2px 10px; border-left: 3px solid var(--good); background: var(--surface-2); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .empty { padding: 24px; text-align: center; border: 1px dashed var(--border-strong); border-radius: var(--radius); }
-a.card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 14px 16px; margin: 12px 0; color: inherit; text-decoration: none; box-shadow: var(--shadow); }
+a.card { display: block; margin: 10px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); color: inherit; text-decoration: none; box-shadow: var(--shadow); }
 a.card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
 a.card b { color: var(--accent); font-size: 16px; }
-.na { color: var(--text-3); }
-code { font-family: var(--font-mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: var(--radius-sm); }
-@media (max-width: 560px) { .task dl { grid-template-columns: 1fr; } .task dt { margin-top: 6px; } }
-@media print { .topbar, .filters { display: none; } }`;
+.sub { color: var(--text-2); font-size: 14px; }
+.phase { margin: 8px 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.phase > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+.phase-body { padding: 0 14px 12px; }
+.phase-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.phase-body dt { color: var(--text-3); font-weight: 600; } .phase-body dd { margin: 0; }
+.phase.current { border-color: var(--accent); }
+code { font-family: var(--font-mono); font-size: 13px; padding: 1px 5px; background: var(--surface-2); border-radius: var(--radius-sm); }
+@media (max-width: 560px) {
+  main { padding-top: 16px; } .brand { flex-basis: 100%; min-height: 36px; display: flex; align-items: center; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
+  .task dl, .phase-body dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .task dt, .phase-body dt { margin-top: 8px; }
+}
+@media print { .topbar, .filters, .skip, .tick { display: none; } .group > * { break-inside: avoid; } }`;
 
-/** The theme choice is kept in this browser, and is set before first paint so nothing flashes. */
-const THEME_BOOT = `try{var t=localStorage.getItem('pm.owner-pages.theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='light'}`;
+/** The saved choice (light, dark or system) is applied before first paint, so nothing flashes. */
+const THEME_BOOT = `try{var t=localStorage.getItem('owner-pages.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}`;
 
-const THEME_TOGGLE = `<button class="btn" id="theme" type="button" aria-label="Switch between the light and dark theme">Theme</button>
-<script>document.getElementById('theme').addEventListener('click',function(){var d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;try{localStorage.setItem('pm.owner-pages.theme',n)}catch(e){}})</script>`;
+const THEME_SCRIPT = `(function(){var b=document.getElementById('theme'),d=document.documentElement,K='owner-pages.theme',O=['system','light','dark'];
+function cur(){var t;try{t=localStorage.getItem(K)}catch(e){}return t==='light'||t==='dark'?t:'system'}
+function show(){var c=cur();b.textContent='Theme: '+c.charAt(0).toUpperCase()+c.slice(1);}
+b.addEventListener('click',function(){var n=O[(O.indexOf(cur())+1)%3];try{if(n==='system')localStorage.removeItem(K);else localStorage.setItem(K,n)}catch(e){}
+if(n==='system')d.removeAttribute('data-theme');else d.dataset.theme=n;show()});show()})();`;
 
-function shell({ title, current, body, script = '' }) {
+function shell({ config, title, current, pages, body, script = '', stamp }) {
   const link = (href, label, key) =>
-    `<a href="${href}"${current === key ? ' aria-current="page"' : ''}>${label}</a>`;
+    `<a href="${esc(href)}"${current === key ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
+  const nav = [
+    link('index.html', 'Hub', 'index'),
+    link('owner-desk.html', 'Owner desk', 'desk'),
+    link('roadmap.html', 'Roadmap', 'roadmap'),
+    ...pages.map((p) => link(p.file, p.title, p.file)),
+  ].join('');
+  const where = config.localOnly ? ' Local only: do not publish this folder.' : '';
   return `<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>${esc(title)}</title>
 <script>${THEME_BOOT}</script>
-<style>${TOKENS}${SHELL_CSS}</style>
+<style>${tokensCss(config.design)}${SHELL_CSS}</style>
 </head>
 <body>
-<header class="topbar"><a class="brand" href="index.html">ProjectManager</a>
-<nav aria-label="Owner pages">${link('index.html', 'Owner pages', 'index')}${link('owner-desk.html', 'Owner desk', 'desk')}</nav>
-${THEME_TOGGLE}</header>
-<main>${body}</main>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><a class="brand" href="index.html">${esc(config.project)}</a>
+<nav aria-label="Owner pages">${nav}</nav>
+<button class="btn" id="theme" type="button" aria-label="Choose the colour theme: light, dark or system">Theme</button></header>
+<main id="main">${body}</main>
+<footer>Generated ${esc(stamp)} by <code>owner-pages.mjs</code>.${where} Do not edit by hand: change the data and rebuild.</footer>
+<script>${THEME_SCRIPT}</script>
 ${script}
 </body>
 </html>
 `;
 }
 
-export function renderIndex({ updated = '', counts } = {}) {
-  const open = counts
-    ? ` ${counts.pending} pending, ${counts.blocked} blocked, ${counts.completed} completed.`
-    : '';
+// ---- the hub ----------------------------------------------------------------------------------
+
+/** The cards of the hub, in the standard's order; absent pages are named once in a line. */
+export function renderHub({ config, tasks, roadmap, stamp }) {
+  const counts = summary(tasks);
+  const next = nextAction(tasks);
+  const open = counts.pending + counts.blocked;
+  const strip = `<section class="strip${counts.blocking ? ' alert' : ''}" aria-labelledby="needs">
+<h2 id="needs">Needs you now</h2>
+${
+  open
+    ? `<p><b>${counts.blocking}</b> blocking the agent, <b>${open}</b> open in all (${counts.pending} pending, ${counts.blocked} blocked).</p>` +
+      (next
+        ? `<p>Next: <a href="owner-desk.html#${esc(next.id)}">${esc(next.id)} · ${esc(next.title)}</a></p>`
+        : '')
+    : '<p>Nothing needs you right now.</p>'
+}
+</section>`;
+  const card = (href, title, about) =>
+    `<a class="card" href="${esc(href)}"><b>${esc(title)}</b><br><span class="sub">${esc(about)}</span></a>`;
+  const byId = (id) => config.pages.find((p) => p.id === id);
+  const fixed = [
+    card(
+      'owner-desk.html',
+      'Owner desk',
+      `Every action only you can take, with exact steps and what done looks like. ${counts.completed} of ${counts.total} done.`,
+    ),
+    card(
+      'roadmap.html',
+      'Roadmap',
+      roadmap
+        ? `${roadmap.done} of ${roadmap.phases.length} phases done${roadmap.draft ? '. Draft until you confirm it' : ''}.`
+        : 'Vision, scope and phases (ROADMAP.md).',
+    ),
+  ];
+  const optional = [
+    byId('qa') &&
+      card(byId('qa').file, byId('qa').title, byId('qa').about ?? 'How the offerings score.'),
+    byId('parity') &&
+      card(
+        byId('parity').file,
+        byId('parity').title,
+        byId('parity').about ?? 'How the offerings compare.',
+      ),
+  ].filter(Boolean);
+  const more = config.pages
+    .filter((p) => p.id !== 'qa' && p.id !== 'parity')
+    .map((p) => card(p.file, p.title, p.about ?? ''));
+  const missing = !byId('qa') && !byId('parity');
   return shell({
-    title: 'ProjectManager owner pages',
+    config,
+    title: `${config.project} owner pages`,
     current: 'index',
-    body: `<h1>Owner pages</h1>
-<p class="lede">What ProjectManager needs from you, in one place. Local only: this folder is git-ignored.${updated ? ` Built ${esc(updated)}.` : ''}</p>
-<a class="card" href="owner-desk.html"><b>Owner desk</b><br>Every action only you can take, with exact steps and what done looks like.${esc(open)}</a>
-<a class="card" href="../../README.md"><b>Readme</b><br>What this project is, how to run it, and where things live (README.md in the project root).</a>
-<a class="card" href="../../ROADMAP.md"><b>Roadmap</b><br>Vision, scope, phases with exit criteria, and risks (ROADMAP.md in the project root).</a>
-<p class="na">QA scorecard and Feature parity are not built: they grade offerings based on existing products, and ProjectManager has none yet.</p>
-<p class="note">Rebuild with <code>npm run owner:pages</code>. The agent edits <code>owner-desk.json</code>; ticks you make on the desk are kept in this browser only.</p>`,
+    pages: config.pages,
+    stamp,
+    body: `<h1>${esc(config.project)} owner pages</h1>
+<p class="lede">${esc(config.purpose)}</p>
+${strip}
+${fixed.join('')}${optional.join('')}
+${missing ? `<p class="note">${esc(config.notBuilt)}</p>` : ''}
+${more.length ? `<h2>More</h2>${more.join('')}` : ''}`,
   });
 }
 
-/** The page script: filters, summary, and the owner's ticks, from the data embedded in the page. */
-const DESK_SCRIPT = `<script>
-const TASKS = __TASKS__;
-const TICKS_KEY = '${TICKS_KEY}';
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const linkify = (s) => esc(s).replace(/https?:\\/\\/[^\\s<]+[^\\s<.,;:)'"]/g, (u) => '<a href="' + u + '" target="_blank" rel="noreferrer noopener">' + u + '</a>');
-const OPEN = ['Not Started', 'In Progress', 'Blocked'];
-const open = (t) => OPEN.includes(t.status);
-let ticks = {};
-try { ticks = JSON.parse(localStorage.getItem(TICKS_KEY) || '{}') || {}; } catch (e) { ticks = {}; }
-const saveTicks = () => { try { localStorage.setItem(TICKS_KEY, JSON.stringify(ticks)); } catch (e) {} };
-function fill(id, values) { const el = $(id); [...new Set(values)].filter((v) => ![...el.options].some((o) => o.value === v)).forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = v; el.appendChild(o); }); }
-fill('fs', TASKS.map((t) => t.status)); fill('fp', TASKS.map((t) => t.priority)); fill('fc', TASKS.map((t) => t.category));
-function draw() {
-  const fs = $('fs').value, fp = $('fp').value, fc = $('fc').value, q = $('q').value.trim().toLowerCase();
-  const count = (s) => TASKS.filter((t) => t.status === s).length;
-  const blocking = TASKS.filter((t) => t.blocking && open(t)).length;
-  $('tiles').innerHTML =
-    '<div class="tile"><b>' + TASKS.filter((t) => t.status === 'Not Started' || t.status === 'In Progress').length + '</b>Pending</div>' +
-    '<div class="tile"><b>' + count('Blocked') + '</b>Blocked</div>' +
-    '<div class="tile"><b>' + count('Completed') + '</b>Completed</div>' +
-    '<div class="tile' + (blocking ? ' alert' : '') + '"><b>' + blocking + '</b>Blocking the agent</div>';
-  const shown = TASKS.filter((t) => (!fs || t.status === fs) && (!fp || t.priority === fp) && (!fc || t.category === fc) &&
-      (!q || (t.id + ' ' + t.title + ' ' + t.steps.join(' ') + ' ' + t.why).toLowerCase().includes(q)))
-    .sort((a, b) => (b.blocking && open(b)) - (a.blocking && open(a)));
-  $('list').innerHTML = !TASKS.length
-    ? '<p class="empty">Nothing needs you right now. The agent adds a task here when it genuinely needs you: an account, a credential, an approval, a real-device check or a decision.</p>'
-    : !shown.length ? '<p class="empty">No tasks match these filters.</p>' : shown.map((t) => {
-      const isBlocking = t.blocking && open(t);
-      const row = (k, v) => v ? '<dt>' + k + '</dt><dd>' + linkify(v) + '</dd>' : '';
-      return '<section class="task' + (isBlocking ? ' blocking' : '') + (ticks[t.id] ? ' done' : '') + '" id="' + esc(t.id) + '">' +
-        '<h3><input class="tick" type="checkbox" data-id="' + esc(t.id) + '"' + (ticks[t.id] ? ' checked' : '') + ' aria-label="Mark ' + esc(t.id) + ' done on this page">' +
-        esc(t.id) + ' \\u00b7 ' + esc(t.title) + (isBlocking ? ' <span class="chip blk">BLOCKING</span>' : '') +
-        ' <span class="chip st-' + esc(t.status) + '">' + esc(t.status) + '</span></h3>' +
-        '<div class="meta">' + esc(t.category) + ' \\u00b7 Priority ' + esc(t.priority) + ' \\u00b7 Created ' + esc(t.created) + ', updated ' + esc(t.updated) + '</div>' +
-        '<p><b>Why it needs you:</b> ' + linkify(t.why) + '</p>' +
-        (t.steps.length ? '<b>Steps</b><ol>' + t.steps.map((s) => '<li>' + linkify(s) + '</li>').join('') + '</ol>' : '') +
-        (t.evidence ? '<p class="evidence"><b>Evidence:</b> ' + linkify(t.evidence) + '</p>' : '') +
-        '<dl>' + row('Depends on', t.deps) + row('Links', t.links) + row('Done when', t.accept) + row('Agent continues with', t.agent) + '</dl></section>';
-    }).join('');
+// ---- the roadmap ------------------------------------------------------------------------------
+
+const cells = (line) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((c) => c.trim());
+
+/** The phases table and the vision out of ROADMAP.md (null when the file has no phase table). */
+export function parseRoadmap(markdown) {
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const section = (name) => {
+    const start = lines.findIndex((l) => new RegExp(`^##\\s+${name}\\b`, 'i').test(l));
+    if (start < 0) return [];
+    const end = lines.findIndex((l, i) => i > start && /^##\s/.test(l));
+    return lines.slice(start + 1, end < 0 ? undefined : end);
+  };
+  const vision = section('Vision')
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .trim();
+  const table = section('Phases').filter((l) => l.trim().startsWith('|'));
+  const head = (lines
+    .slice(0, 40)
+    .join('\n')
+    .match(/\bdraft\b/i) ?? [])[0]
+    ? true
+    : false;
+  const base = {
+    title: (lines.find((l) => /^#\s/.test(l)) ?? '# Roadmap').replace(/^#\s+/, ''),
+    vision,
+    draft: head,
+  };
+  if (table.length < 3) return { ...base, phases: [], done: 0 };
+  const header = cells(table[0]);
+  const phases = table.slice(2).map((row) => {
+    const values = cells(row);
+    const fields = Object.fromEntries(header.map((h, i) => [h, values[i] ?? '']));
+    const status = fields.Status ?? values[values.length - 1] ?? '';
+    return { name: values[0] ?? '', fields, header, status, done: /^done\b/i.test(status) };
+  });
+  return { ...base, phases, done: phases.filter((p) => p.done).length };
 }
-['fs', 'fp', 'fc'].forEach((id) => $(id).addEventListener('change', draw));
-$('q').addEventListener('input', draw);
-$('list').addEventListener('change', (e) => {
-  const box = e.target.closest('input.tick'); if (!box) return;
-  if (box.checked) ticks[box.dataset.id] = true; else delete ticks[box.dataset.id];
-  saveTicks(); draw();
-});
-draw();
+
+export function renderRoadmap({ config, roadmap, stamp }) {
+  const phases = roadmap?.phases ?? [];
+  const currentIndex = phases.findIndex((p) => !p.done);
+  const list = phases
+    .map((p, i) => {
+      const rows = p.header
+        .slice(1)
+        .filter((h) => h !== 'Status' && p.fields[h])
+        .map((h) => `<dt>${esc(h)}</dt><dd>${linkify(p.fields[h])}</dd>`)
+        .join('');
+      return (
+        `<details class="phase${i === currentIndex ? ' current' : ''}"${i === currentIndex ? ' open' : ''}>` +
+        `<summary><span>${esc(p.name)}</span><span class="chip">${esc(p.status || 'No status')}</span></summary>` +
+        `<div class="phase-body"><dl>${rows}</dl></div></details>`
+      );
+    })
+    .join('');
+  return shell({
+    config,
+    title: `${config.project} roadmap`,
+    current: 'roadmap',
+    pages: config.pages,
+    stamp,
+    body: `<h1>Roadmap${roadmap?.draft ? ' <span class="chip">Draft</span>' : ''}</h1>
+<p class="lede">${esc(roadmap?.vision || 'The plan and where it stands.')}</p>
+<p class="note">${roadmap?.draft ? 'This roadmap is a draft until you confirm it. ' : ''}The full text is <a href="../../ROADMAP.md">ROADMAP.md</a> in the project root; this page is its summary.</p>
+${
+  phases.length
+    ? `<div class="tiles"><div class="tile"><b>${roadmap.done} of ${phases.length}</b>Phases done</div></div><h2>Phases</h2>${list}`
+    : '<p class="empty">ROADMAP.md has no phase table to summarise yet.</p>'
+}`,
+  });
+}
+
+// ---- the desk ---------------------------------------------------------------------------------
+
+/** Filters, search and the owner's ticks on top of the finished HTML. Nothing depends on them. */
+const DESK_SCRIPT = (ticksKey) => `<script>
+(function () {
+  var KEY = ${JSON.stringify(ticksKey)}, ticks = {};
+  try { ticks = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { ticks = {}; }
+  var tasks = [].slice.call(document.querySelectorAll('.task'));
+  var ctl = function (id) { return document.getElementById(id); };
+  var fs = ctl('fs'), fp = ctl('fp'), fc = ctl('fc'), q = ctl('q');
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(ticks)); } catch (e) {} }
+  function apply() {
+    var s = fs && fs.value, p = fp && fp.value, c = fc && fc.value, t = q ? q.value.trim().toLowerCase() : '';
+    var shown = 0;
+    tasks.forEach(function (el) {
+      var ok = (!s || el.dataset.status === s) && (!p || el.dataset.priority === p) &&
+        (!c || el.dataset.category === c) && (!t || el.dataset.text.indexOf(t) >= 0);
+      el.hidden = !ok;
+      if (ok) shown++;
+      var done = !!ticks[el.dataset.id];
+      el.classList.toggle('ticked', done);
+      var box = el.querySelector('input[data-tick]'); if (box) box.checked = done;
+    });
+    [].slice.call(document.querySelectorAll('.group')).forEach(function (g) {
+      var n = g.querySelectorAll('.task:not([hidden])').length, count = g.querySelector('.g-count');
+      count.textContent = n === +count.dataset.total ? n : n + ' of ' + count.dataset.total;
+      g.hidden = n === 0;
+      if (n && (s || p || c || t)) g.open = true;
+    });
+    var none = ctl('none'); if (none) none.hidden = shown !== 0;
+    var say = ctl('shown'); if (say) say.textContent = shown + ' of ' + tasks.length + ' tasks shown';
+  }
+  [fs, fp, fc].forEach(function (el) { if (el) el.addEventListener('change', apply); });
+  if (q) q.addEventListener('input', apply);
+  document.addEventListener('change', function (e) {
+    var id = e.target && e.target.getAttribute && e.target.getAttribute('data-tick'); if (!id) return;
+    if (e.target.checked) ticks[id] = true; else delete ticks[id];
+    save(); apply();
+  });
+  // A link to one task opens the group that holds it.
+  function reveal() {
+    var el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    var g = el && el.closest && el.closest('details'); if (g) g.open = true;
+  }
+  addEventListener('hashchange', reveal); reveal(); apply();
+})();
 </script>`;
 
-export function renderDesk(data, { updated = '' } = {}) {
-  const tasks = data.tasks.map((t) => ({ ...t, steps: t.steps ?? [] }));
-  // "</" inside the data must not end the script early.
-  const json = JSON.stringify(tasks).replace(/</g, '\\u003c');
+export function renderDesk({ config, tasks, stamp }) {
   return shell({
-    title: 'ProjectManager owner desk',
+    config,
+    title: `${config.project} owner desk`,
     current: 'desk',
+    pages: config.pages,
+    stamp,
     body: `<h1>Owner desk</h1>
 <p class="lede">Work only you can do: accounts, credentials, approvals, real-device checks and decisions.</p>
-<p class="note">Statuses come from <code>owner-desk.json</code>, which the agent keeps up to date; changing one in the browser does not save it there. The ticks are only your own marker and are kept in this browser. Nothing here holds a secret.${updated ? ` Built ${esc(updated)}.` : ''}</p>
-<div class="tiles" id="tiles" aria-live="polite"></div>
-<div class="filters">
-<label>Status <select id="fs"><option value="">All</option></select></label>
-<label>Priority <select id="fp"><option value="">All</option></select></label>
-<label>Category <select id="fc"><option value="">All</option></select></label>
-<label>Search <input id="q" type="search" placeholder="Title, steps or reason"></label>
-</div>
-<div id="list"></div>`,
-    // A function, so "$&" or "$1" inside a task's text is data, not a replacement pattern.
-    script: DESK_SCRIPT.replace('__TASKS__', () => json),
+${renderDeskBody(tasks, { nextLabel: config.nextLabel, completedShown: config.completedShown ?? COMPLETED_SHOWN })}`,
+    script: DESK_SCRIPT(
+      config.ticksKey ??
+        `owner-pages.ticks.${config.project.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    ),
   });
 }
 
@@ -284,14 +548,29 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 
 export function run(argv = process.argv.slice(2), rootDir = root, log = console.log) {
-  const outDir = join(rootDir, 'References', 'owner-pages');
-  const dataFile = join(outDir, 'owner-desk.json');
+  const { config, problems: configProblems } = loadConfig(rootDir);
+  if (configProblems.length) {
+    log(
+      `owner-pages.config.json has ${configProblems.length} problem(s):\n- ${configProblems.join('\n- ')}`,
+    );
+    return 1;
+  }
+  const outDir = join(rootDir, config.outDir);
+  const dataFile = join(outDir, config.dataFile);
   if (argv.includes('--init')) {
+    const starter = join(rootDir, 'owner-pages.config.json');
+    if (!existsSync(starter))
+      writeFileSync(
+        starter,
+        JSON.stringify({ project: config.project, pages: [] }, null, 2) + '\n',
+        'utf8',
+      );
     if (existsSync(dataFile)) return (log(`${dataFile} already exists; left as it is.`), 0);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(
       dataFile,
-      JSON.stringify({ project: 'ProjectManager', tasks: [] }, null, 2) + '\n',
+      JSON.stringify({ project: config.project, tasks: [] }, null, 2) + '\n',
+      'utf8',
     );
     return (log(`Wrote an empty ${dataFile}`), 0);
   }
@@ -301,12 +580,13 @@ export function run(argv = process.argv.slice(2), rootDir = root, log = console.
   }
   let data;
   try {
-    data = JSON.parse(readFileSync(dataFile, 'utf8'));
+    data = JSON.parse(readFileSync(dataFile, 'utf8').replace(/^\uFEFF/, ''));
   } catch (error) {
-    log(`owner-desk.json is not valid JSON: ${error.message}`);
+    log(`${config.dataFile} is not valid JSON: ${error.message}`);
     return 1;
   }
-  if (!existsSync(join(rootDir, 'ROADMAP.md'))) {
+  const roadmapFile = join(rootDir, 'ROADMAP.md');
+  if (!existsSync(roadmapFile)) {
     log(
       'ROADMAP.md is missing from the project root. The roadmap is part of the owner pages (standard, PM-289).',
     );
@@ -314,24 +594,41 @@ export function run(argv = process.argv.slice(2), rootDir = root, log = console.
   }
   const problems = validateDesk(data);
   if (problems.length) {
-    log(`owner-desk.json has ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
+    log(`${config.dataFile} has ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
     return 1;
   }
-  const counts = summary(data.tasks);
+  const tasks = cleanTasks(data);
+  const counts = summary(tasks);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const roadmap = parseRoadmap(readFileSync(roadmapFile, 'utf8'));
+  const pages = {
+    'index.html': renderHub({ config, tasks, roadmap, stamp }),
+    'owner-desk.html': renderDesk({ config, tasks, stamp }),
+    'roadmap.html': renderRoadmap({ config, roadmap, stamp }),
+  };
+  const heavy = Object.entries(pages).filter(([, html]) => Buffer.byteLength(html) > PAGE_LIMIT);
+  const sizes = Object.entries(pages)
+    .map(([name, html]) => `${name} ${Math.round(Buffer.byteLength(html) / 1024)} KB`)
+    .join(', ');
   if (argv.includes('--check')) {
     log(
-      `owner-desk.json is valid: ${counts.total} tasks, ${counts.pending} pending, ${counts.blocked} blocked, ${counts.completed} completed.`,
+      `${config.dataFile} is valid: ${counts.total} tasks, ${counts.pending} pending, ${counts.blocked} blocked, ${counts.completed} completed. Pages: ${sizes}.`,
     );
+    if (heavy.length) {
+      log(
+        `Too large (over ${PAGE_LIMIT / 1024} KB): ${heavy.map(([n]) => n).join(', ')}. Shorten the text or close tasks.`,
+      );
+      return 1;
+    }
     return 0;
   }
-  const stamp = new Date().toISOString().slice(0, 10);
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(
-    join(outDir, 'owner-desk.html'),
-    staticDesk(renderDesk(data, { updated: stamp })) ?? renderDesk(data, { updated: stamp }),
+  for (const [name, html] of Object.entries(pages)) writeFileSync(join(outDir, name), html, 'utf8');
+  if (heavy.length)
+    log(`Warning: over ${PAGE_LIMIT / 1024} KB: ${heavy.map(([n]) => n).join(', ')}.`);
+  log(
+    `Wrote ${join(outDir, 'index.html')}, owner-desk.html and roadmap.html (${counts.total} tasks; ${sizes}).`,
   );
-  writeFileSync(join(outDir, 'index.html'), renderIndex({ updated: stamp, counts }));
-  log(`Wrote ${join(outDir, 'index.html')} and owner-desk.html (${counts.total} tasks).`);
   return 0;
 }
 

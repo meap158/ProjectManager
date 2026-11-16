@@ -5,10 +5,14 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   isOpen,
   linkify,
+  loadConfig,
+  parseRoadmap,
   renderDesk,
-  renderIndex,
+  renderHub,
+  renderRoadmap,
   run,
   summary,
+  validateConfig,
   validateDesk,
 } from '../scripts/owner-pages.mjs';
 
@@ -76,6 +80,10 @@ describe('summary', () => {
 });
 
 describe('rendering', () => {
+  const config = loadConfig(os.tmpdir()).config;
+  const desk = (tasks: unknown[]) =>
+    renderDesk({ config, tasks: tasks as never, stamp: '2026-11-17' });
+
   it('turns web addresses into links and nothing else into markup', () => {
     expect(linkify('See https://example.com/a?b=1&c=2.')).toBe(
       'See <a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noreferrer noopener">https://example.com/a?b=1&amp;c=2</a>.',
@@ -85,32 +93,112 @@ describe('rendering', () => {
     );
   });
 
-  it('embeds the data so no task text can end the script or be read as a replacement pattern', () => {
-    const html = renderDesk({
-      tasks: [task({ title: '</script><b>boom</b> $& $1 $`', why: 'a </script> b' })],
-    });
-    // The data block cannot be closed from inside: every "<" in it is escaped.
-    const data = /const TASKS = (\[.*?\]);\nconst TICKS_KEY/s.exec(html)![1]!;
-    expect(data).not.toContain('<');
-    expect(JSON.parse(data.replace(/\\u003c/g, '<'))[0].title).toBe(
-      '</script><b>boom</b> $& $1 $`',
-    );
-    // Three script blocks (theme boot, theme toggle, the desk) and so three closers: none from the data.
+  it('writes task text as escaped HTML, so no task can add markup or a script', () => {
+    const html = desk([task({ title: '</script><b>boom</b> $& $1', why: 'a </script> b' })]);
+    expect(html).not.toContain('<b>boom</b>');
+    expect(html).toContain('&lt;/script&gt;&lt;b&gt;boom');
+    expect(html).toContain('$&amp; $1');
+    // Theme boot, theme toggle and the desk script: three closers, none from the data.
     expect(html.match(/<\/script>/g)).toHaveLength(3);
   });
 
-  it('is self-contained: no network, both themes, the product tokens', () => {
-    const html = renderDesk({ tasks: [] });
-    expect(html).not.toMatch(/https?:\/\/(?!\S*example)\S*\.(css|js)/);
+  it('declares UTF-8 and is self-contained, with both themes and a skip link', () => {
+    const html = desk([task()]);
+    expect(html).toContain('<meta charset="utf-8">');
+    expect(html).toContain('Skip to content');
     expect(html).not.toMatch(/<link\b/);
     expect(html).toContain('--bg: #e9e8e3');
-    expect(html).toContain(":root[data-theme='dark']");
+    expect(html).toContain("data-theme='dark'");
     expect(html).toContain('--bg: #121211');
-    expect(html).toContain('pm.owner-desk.ticks');
-    expect(renderIndex({ counts: summary([task()]) })).toContain('1 pending');
-    const index = renderIndex({ counts: summary([task()]) });
-    expect(index).toContain('href="../../README.md"');
-    expect(index).toContain('href="../../ROADMAP.md"');
+    expect(html).toContain('owner-pages.ticks.');
+  });
+
+  it('groups the desk: blocking first, completed folded and newest first, none buried', () => {
+    const html = desk([
+      task({ id: 'DT-001', status: 'Completed', evidence: 'seen', updated: '2026-10-01' }),
+      task({ id: 'DT-002', status: 'Completed', evidence: 'seen', updated: '2026-11-01' }),
+      task({ id: 'DT-003', blocking: true }),
+      task({ id: 'DT-004', priority: 'Low' }),
+      task({ id: 'DT-005' }),
+    ]);
+    const order = [...html.matchAll(/data-group="(\w+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(['blocking', 'next', 'later', 'completed']);
+    expect(html).toMatch(/data-group="completed">/); // no "open" attribute: folded
+    expect(html).toMatch(/data-group="blocking" open>/);
+    const done = html.slice(html.indexOf('data-group="completed"'));
+    expect(done.indexOf('DT-002')).toBeLessThan(done.indexOf('DT-001'));
+    expect(html).toContain('<b>Next open action:</b> <a href="#DT-003">');
+  });
+
+  it('uses the standard labels in the standard order, and leaves empty fields out', () => {
+    const html = desk([
+      task({
+        agent: 'Carry on.',
+        deps: 'DT-002',
+        links: 'https://example.com/x',
+        evidence: undefined,
+      }),
+    ]);
+    const labels = [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]);
+    expect(labels).toEqual([
+      'Why it needs you',
+      'Steps',
+      'Done when',
+      'Agent continues with',
+      'Depends on',
+      'Links',
+      'Dates',
+    ]);
+    expect(html).toContain('Not started');
+    expect(desk([task({ agent: undefined })])).not.toContain('Agent continues with');
+  });
+
+  it('caps the completed tasks shown and says how many are left out', () => {
+    const many = Array.from({ length: 45 }, (_, i) =>
+      task({ id: `DT-${100 + i}`, status: 'Completed', evidence: 'seen' }),
+    );
+    expect(desk(many)).toContain('5 older completed tasks not shown');
+  });
+
+  it('shows search only on a long desk, and a hub strip for what needs the owner', () => {
+    expect(desk([task()])).not.toContain('id="q"');
+    const long = Array.from({ length: 16 }, (_, i) => task({ id: `DT-${i}`, title: `T${i}` }));
+    expect(desk(long)).toContain('id="q"');
+    const roadmap = parseRoadmap(
+      `# Roadmap (Draft)
+
+## Phases
+
+| Phase | Delivers | Status |
+| --- | --- | --- |
+| 1. A | x | Done |
+| 2. B | y | Not started |
+`,
+    );
+    expect(roadmap.done).toBe(1);
+    const hub = renderHub({
+      config,
+      tasks: [task({ blocking: true })] as never,
+      roadmap,
+      stamp: 'x',
+    });
+    expect(hub).toContain('Needs you now');
+    expect(hub).toContain('1</b> blocking');
+    expect(hub).toContain('1 of 2 phases done');
+    expect(hub).toContain('are not built for this project');
+    const page = renderRoadmap({ config, roadmap, stamp: 'x' });
+    expect(page).toContain('Draft');
+    expect(page.match(/<details class="phase[^"]*" open>/g)).toHaveLength(1);
+  });
+
+  it('refuses broken characters in the data, and bad colours in the config', () => {
+    expect(validateDesk({ tasks: [task({ title: 'Stepframe â€” done' })] }).join()).toMatch(
+      /broken characters/,
+    );
+    expect(
+      validateConfig({ design: { light: { bg: 'red; } body { display:none' } } }).join(),
+    ).toMatch(/not a colour/);
+    expect(validateConfig({ design: { light: { bg: '#fff' } } })).toEqual([]);
   });
 });
 
@@ -133,7 +221,7 @@ describe('run', () => {
     expect(run(['--init'], root, log)).toBe(0);
     const data = path.join(root, 'References', 'owner-pages', 'owner-desk.json');
     expect(JSON.parse(readFileSync(data, 'utf8'))).toEqual({
-      project: 'ProjectManager',
+      project: 'Project',
       tasks: [],
     });
     // Never overwrites what is there.
@@ -144,8 +232,9 @@ describe('run', () => {
     expect(existsSync(path.join(root, 'References', 'owner-pages', 'owner-desk.html'))).toBe(true);
     expect(
       readFileSync(path.join(root, 'References', 'owner-pages', 'index.html'), 'utf8'),
-    ).toContain('1 pending');
-    expect(out.join('\n')).toMatch(/Wrote .*owner-desk\.html \(1 tasks\)/);
+    ).toContain('Needs you now');
+    expect(existsSync(path.join(root, 'References', 'owner-pages', 'roadmap.html'))).toBe(true);
+    expect(out.join('\n')).toMatch(/Wrote .*owner-desk\.html and roadmap\.html \(1 tasks;/);
   });
 
   it('--check validates and writes nothing', () => {
