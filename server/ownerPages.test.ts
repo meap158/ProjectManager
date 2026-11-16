@@ -261,6 +261,38 @@ describe('chip contrast', () => {
     expect(last.done).toBe(1);
   });
 
+  it('renders backtick spans on the roadmap page as code, after escaping', () => {
+    const md =
+      '# R\n\n## Vision\n\nUse `npm run x` <b>now</b>.\n\n## Phases\n\n| Phase | Delivers | Status |\n| --- | --- | --- |\n| 1. A | Runs `node a.js` | Done (`ok`) |\n';
+    const html = renderRoadmap({
+      config: loadConfig(os.tmpdir()).config,
+      roadmap: parseRoadmap(md),
+      stamp: 'x',
+    });
+    expect(html).toContain('<code>npm run x</code>');
+    expect(html).toContain('<dd>Runs <code>node a.js</code></dd>');
+    expect(html).toContain('Done (<code>ok</code>)');
+    expect(html).toContain('&lt;b&gt;now&lt;/b&gt;');
+    expect(html).not.toContain('`');
+  });
+
+  it('shows a chevron on folded groups and phases, turning when open', () => {
+    const html = renderRoadmap({
+      config: loadConfig(os.tmpdir()).config,
+      roadmap: parseRoadmap(
+        '# R\n\n## Phases\n\n| Phase | Status |\n| --- | --- |\n| 1 | Done |\n',
+      ),
+      stamp: 'x',
+    });
+    expect(html).toMatch(
+      /\.group > summary::before, \.phase > summary::before \{ content: '\\25b8'/,
+    );
+    expect(html).toMatch(
+      /\.group\[open\] > summary::before, \.phase\[open\] > summary::before \{ content: '\\25be'/,
+    );
+    expect(html).toContain('summary::-webkit-details-marker { display: none; }');
+  });
+
   it('tells projects without package.json how to run it', () => {
     const out: string[] = [];
     run([], path.join(tmp, 'nowhere'), (line: string) => void out.push(line));

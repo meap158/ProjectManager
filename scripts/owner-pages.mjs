@@ -15,6 +15,7 @@
 // accounts, credentials, approvals, real-device checks and decisions. Generated HTML is never
 // edited by hand; the agent edits the data and rebuilds. The pages are UTF-8 (declared in every
 // page and written as UTF-8), work opened straight from the filesystem, and need no server.
+// A `code` span in ROADMAP.md renders as code on the roadmap page.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -284,6 +285,10 @@ a.card b { color: var(--accent); font-size: 16px; }
 .sub { color: var(--text-2); font-size: 14px; }
 .phase { margin: 8px 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .phase > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+.group > summary, .phase > summary { list-style: none; }
+.group > summary::-webkit-details-marker, .phase > summary::-webkit-details-marker { display: none; }
+.group > summary::before, .phase > summary::before { content: '\\25b8'; flex: none; width: 1em; color: var(--text-3); }
+.group[open] > summary::before, .phase[open] > summary::before { content: '\\25be'; }
 .phase-body { padding: 0 14px 12px; }
 .phase-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
 .phase-body dt { color: var(--text-3); font-weight: 600; } .phase-body dd { margin: 0; }
@@ -466,6 +471,9 @@ export function parseRoadmap(markdown) {
   return { ...base, phases, done: phases.filter((p) => p.done).length };
 }
 
+/** Escaped, linked text with a Markdown `code` span shown as code (escaping comes first). */
+const inline = (value) => linkify(value).replace(/`([^`]+)`/g, '<code>$1</code>');
+
 export function renderRoadmap({ config, roadmap, stamp }) {
   const phases = roadmap?.phases ?? [];
   const currentIndex = phases.findIndex((p) => !p.done);
@@ -474,11 +482,11 @@ export function renderRoadmap({ config, roadmap, stamp }) {
       const rows = p.header
         .slice(1)
         .filter((h) => h !== p.statusHeader && p.fields[h])
-        .map((h) => `<dt>${esc(h)}</dt><dd>${linkify(p.fields[h])}</dd>`)
+        .map((h) => `<dt>${esc(h)}</dt><dd>${inline(p.fields[h])}</dd>`)
         .join('');
       return (
         `<details class="phase${i === currentIndex ? ' current' : ''}"${i === currentIndex ? ' open' : ''}>` +
-        `<summary><span>${esc(p.name)}</span><span class="chip">${esc(p.status || 'No status')}</span></summary>` +
+        `<summary><span>${inline(p.name)}</span><span class="chip"><span>${inline(p.status || 'No status')}</span></span></summary>` +
         `<div class="phase-body"><dl>${rows}</dl></div></details>`
       );
     })
@@ -490,7 +498,7 @@ export function renderRoadmap({ config, roadmap, stamp }) {
     pages: config.pages,
     stamp,
     body: `<h1>Roadmap${roadmap?.draft ? ' <span class="chip">Draft</span>' : ''}</h1>
-<p class="lede">${esc(roadmap?.vision || 'The plan and where it stands.')}</p>
+<p class="lede">${inline(roadmap?.vision || 'The plan and where it stands.')}</p>
 <p class="note">${roadmap?.draft ? 'This roadmap is a draft until you confirm it. ' : ''}The full text is <a href="../../ROADMAP.md">ROADMAP.md</a> in the project root; this page is its summary.</p>
 ${
   phases.length
