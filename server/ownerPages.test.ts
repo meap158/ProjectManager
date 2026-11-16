@@ -12,6 +12,7 @@ import {
   renderRoadmap,
   run,
   summary,
+  DEFAULT_DESIGN,
   validateConfig,
   validateDesk,
 } from '../scripts/owner-pages.mjs';
@@ -199,6 +200,47 @@ describe('rendering', () => {
       validateConfig({ design: { light: { bg: 'red; } body { display:none' } } }).join(),
     ).toMatch(/not a colour/);
     expect(validateConfig({ design: { light: { bg: '#fff' } } })).toEqual([]);
+  });
+});
+
+describe('chip contrast', () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it('every chip pair passes AA (4.5:1) in light and dark with the default tokens', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const t = DEFAULT_DESIGN[mode] as Record<string, string>;
+      const pairs: Array<[string, string, string]> = [
+        ['Blocking the agent', t['on-danger']!, t.danger!],
+        ['Completed', t['on-good']!, t.good!],
+        ['Blocked', t.danger!, t['danger-soft']!],
+        ['In progress', t.accent!, t['accent-soft']!],
+        ['plain chip', t['text-2']!, t['surface-2']!],
+      ];
+      for (const [name, fg, bg] of pairs)
+        expect(ratio(fg, bg), `${mode} ${name}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('takes the chip text colours from tokens a project can override', () => {
+    const html = renderDesk({
+      config: { ...loadConfig(os.tmpdir()).config },
+      tasks: [task({ blocking: true })] as never,
+      stamp: 'x',
+    });
+    expect(html).toContain('color: var(--on-danger, #fff)');
+    expect(html).toContain('color: var(--on-good, #fff)');
+    expect(html).toContain('--on-good: #0b1a0b');
+    expect(validateConfig({ design: { dark: { 'on-good': '#000000' } } })).toEqual([]);
   });
 });
 

@@ -86,7 +86,7 @@ export function cleanTasks(data) {
 // ---- the config: a project's own look and extra pages -----------------------------------------
 
 /** ProjectManager's tokens (client/src/styles.css, DESIGN.md): what a project gets by default. */
-const DEFAULT_DESIGN = {
+export const DEFAULT_DESIGN = {
   fontSans: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
   fontMono: "ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace",
   light: {
@@ -105,6 +105,8 @@ const DEFAULT_DESIGN = {
     danger: '#b82f2f',
     'danger-soft': '#f5e1e0',
     good: '#0b7a0b',
+    'on-danger': '#ffffff',
+    'on-good': '#ffffff',
     warn: '#8a5a00',
   },
   dark: {
@@ -123,6 +125,8 @@ const DEFAULT_DESIGN = {
     danger: '#e0807c',
     'danger-soft': '#3a1d1d',
     good: '#3fbf3f',
+    'on-danger': '#1a0a0a',
+    'on-good': '#0b1a0b',
     warn: '#d9a032',
   },
 };
@@ -263,8 +267,8 @@ footer { max-width: 920px; margin: 0 auto; padding: 0 16px 40px; font-size: 12.5
 .task-id { color: var(--text-3); font-weight: 600; margin-right: 4px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
 .chip { display: inline-flex; gap: 4px; padding: 1px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 600; }
-.chip.blk { background: var(--danger); color: #fff; }
-.chip.st[data-st='Completed'] { background: var(--good); color: #fff; }
+.chip.blk { background: var(--danger); color: var(--on-danger, #fff); }
+.chip.st[data-st='Completed'] { background: var(--good); color: var(--on-good, #fff); }
 .chip.st[data-st='Blocked'] { background: var(--danger-soft); color: var(--danger); }
 .chip.st[data-st='In Progress'] { background: var(--accent-soft); color: var(--accent); }
 .task dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 8px 0 0; font-size: 14px; }
