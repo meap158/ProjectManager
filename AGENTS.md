@@ -177,6 +177,9 @@ anything.
 
 ## Gotchas
 
+- PM-990: chat tool labels must not wrap into vertical letters. Reserve their intrinsic width up to half
+  the row and let the summary flex into the remaining space; keep the full-name tooltip.
+
 - PM-988: all supported agents reconcile stale draft flags from complete provider-specific empty
   input regions using quiet-state, newer-output and redraw guards. Partial screens, bare Codex
   prompts and multiline drafts remain protected. Unknown providers must never imply empty input.

@@ -1,5 +1,8 @@
 # DESIGN.md: design source of truth
 
+Chat tool names stay on one horizontal line, capped at half the row with ellipsis for long names.
+The summary takes the remaining width and truncates independently. Full names remain in tooltips.
+
 This file defines how ProjectManager looks and behaves. If a component disagrees with this file, either
 fix the component or update this file in the same commit, and never let design decisions live only in code
 or chat history.

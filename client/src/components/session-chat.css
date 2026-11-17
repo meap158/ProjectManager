@@ -144,15 +144,18 @@
   background: var(--danger);
 }
 .chat-tool-name {
-  /* A long name (an MCP tool) shrinks and wraps; it never pushes the row past the screen. */
-  flex: 0 1 auto;
+  /* Reserve readable horizontal labels; long tool names truncate within half the row. */
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: 50%;
   font-weight: 600;
   color: var(--text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .chat-tool-summary {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
