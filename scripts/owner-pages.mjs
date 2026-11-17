@@ -219,7 +219,7 @@ function tokensCss(design) {
 
 const SHELL_CSS = `
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 68px; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--font-sans); }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -295,7 +295,7 @@ a.card b { color: var(--accent); font-size: 16px; }
 .phase.current { border-color: var(--accent); }
 code { font-family: var(--font-mono); font-size: 13px; padding: 1px 5px; background: var(--surface-2); border-radius: var(--radius-sm); }
 @media (max-width: 560px) {
-  main { padding-top: 16px; } .brand { flex-basis: 100%; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
+  html { scroll-padding-top: 164px; } main { padding-top: 16px; } .brand { flex-basis: 100%; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
   .task dl, .phase-body dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .task dt, .phase-body dt { margin-top: 8px; }
 }
 @media print { .topbar, .filters, .skip, .tick { display: none; } .group > * { break-inside: avoid; } }`;
@@ -578,6 +578,14 @@ ${renderDeskBody(tasks, { nextLabel: config.nextLabel, completedShown: config.co
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 
+/**
+ * The owner's own calendar day (YYYY-MM-DD), as the dates in the data are: the UTC day is
+ * yesterday for the first hours of a morning east of Greenwich.
+ */
+export function localDay(now = new Date()) {
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
 export function run(argv = process.argv.slice(2), rootDir = root, log = console.log) {
   const { config, problems: configProblems } = loadConfig(rootDir);
   if (configProblems.length) {
@@ -630,7 +638,7 @@ export function run(argv = process.argv.slice(2), rootDir = root, log = console.
   }
   const tasks = cleanTasks(data);
   const counts = summary(tasks);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDay();
   const roadmap = parseRoadmap(readFileSync(roadmapFile, 'utf8'));
   const pages = {
     'index.html': renderHub({ config, tasks, roadmap, stamp }),

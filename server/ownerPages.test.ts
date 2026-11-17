@@ -6,6 +6,7 @@ import {
   isOpen,
   linkify,
   loadConfig,
+  localDay,
   parseRoadmap,
   renderDesk,
   renderHub,
@@ -300,6 +301,22 @@ describe('chip contrast', () => {
       stamp: 'x',
     });
     expect(html).toMatch(/\.skip \{[^}]*display: inline-flex[^}]*min-height: 44px/);
+  });
+
+  it('keeps a linked task below the sticky header', () => {
+    const html = renderDesk({
+      config: loadConfig(os.tmpdir()).config,
+      tasks: [] as never,
+      stamp: 'x',
+    });
+    expect(html).toContain('scroll-padding-top: 68px');
+    expect(html).toMatch(/@media \(max-width: 560px\) \{\s*html \{ scroll-padding-top: 164px; \}/);
+  });
+
+  it('stamps the owner’s local day, not the UTC day', () => {
+    const now = new Date('2026-11-17T00:30:00');
+    expect(localDay(now)).toBe('2026-11-17');
+    expect(localDay(new Date('2026-11-17T23:45:00'))).toBe('2026-11-17');
   });
 
   it('tells projects without package.json how to run it', () => {
