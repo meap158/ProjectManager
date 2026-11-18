@@ -272,7 +272,7 @@ describe('chip contrast', () => {
     });
     expect(html).toContain('<code>npm run x</code>');
     expect(html).toContain('<dd>Runs <code>node a.js</code></dd>');
-    expect(html).toContain('Done (<code>ok</code>)');
+    expect(html).toContain('Completed (<code>ok</code>)');
     expect(html).toContain('&lt;b&gt;now&lt;/b&gt;');
     expect(html).not.toContain('`');
   });

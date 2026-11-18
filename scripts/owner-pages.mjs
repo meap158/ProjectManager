@@ -471,6 +471,20 @@ export function parseRoadmap(markdown) {
   return { ...base, phases, done: phases.filter((p) => p.done).length };
 }
 
+/** A roadmap status in the standard wording (leading word only): Done is Completed, In Progress is In progress. */
+const STATUS_WORDS = [
+  [/^done\b/i, 'Completed'],
+  [/^complete\b/i, 'Completed'],
+  [/^in progress\b/i, 'In progress'],
+  [/^not started\b/i, 'Not started'],
+  [/^not applicable\b/i, 'Not applicable'],
+];
+const standardStatus = (value) => {
+  const text = String(value ?? '');
+  for (const [pattern, word] of STATUS_WORDS) if (pattern.test(text)) return text.replace(pattern, word);
+  return text;
+};
+
 /** Escaped, linked text with a Markdown `code` span shown as code (escaping comes first). */
 const inline = (value) => linkify(value).replace(/`([^`]+)`/g, '<code>$1</code>');
 
@@ -486,7 +500,7 @@ export function renderRoadmap({ config, roadmap, stamp }) {
         .join('');
       return (
         `<details class="phase${i === currentIndex ? ' current' : ''}"${i === currentIndex ? ' open' : ''}>` +
-        `<summary><span>${inline(p.name)}</span><span class="chip"><span>${inline(p.status || 'No status')}</span></span></summary>` +
+        `<summary><span>${inline(p.name)}</span><span class="chip"><span>${inline(standardStatus(p.status) || 'No status')}</span></span></summary>` +
         `<div class="phase-body"><dl>${rows}</dl></div></details>`
       );
     })
