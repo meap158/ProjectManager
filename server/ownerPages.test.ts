@@ -153,6 +153,8 @@ describe('rendering', () => {
     ]);
     expect(html).toContain('Not started');
     expect(desk([task({ agent: undefined })])).not.toContain('Agent continues with');
+    expect(desk([task({ deps: 'None' })])).not.toContain('Depends on');
+    expect(desk([task({ deps: 'n/a.' })])).not.toContain('Depends on');
   });
 
   it('caps the completed tasks shown and says how many are left out', () => {
