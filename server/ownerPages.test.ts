@@ -312,7 +312,9 @@ describe('chip contrast', () => {
       stamp: 'x',
     });
     expect(html).toContain('scroll-padding-top: 68px');
-    expect(html).toMatch(/@media \(max-width: 560px\) \{\s*html \{ scroll-padding-top: 164px; \}/);
+    expect(html).toMatch(/@media \(max-width: 560px\) \{\s*html \{ scroll-padding-top: 124px; \}/);
+    // The phone header is two rows (name and theme, then a scrolling nav row), never a tall stack.
+    expect(html).toContain('.topbar nav { order: 3; flex: 0 0 100%; flex-wrap: nowrap; overflow-x: auto; }');
   });
 
   it('stamps the owner’s local day, not the UTC day', () => {

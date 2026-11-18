@@ -295,7 +295,7 @@ a.card b { color: var(--accent); font-size: 16px; }
 .phase.current { border-color: var(--accent); }
 code { font-family: var(--font-mono); font-size: 13px; padding: 1px 5px; background: var(--surface-2); border-radius: var(--radius-sm); }
 @media (max-width: 560px) {
-  html { scroll-padding-top: 164px; } main { padding-top: 16px; } .brand { flex-basis: 100%; } .topbar nav { flex: 1 1 0; } .topbar nav a { padding: 0 10px; } h1 { font-size: 22px; }
+  html { scroll-padding-top: 124px; } main { padding-top: 16px; } .brand { flex: 1 1 0; } .topbar .btn { order: 2; } .topbar nav { order: 3; flex: 0 0 100%; flex-wrap: nowrap; overflow-x: auto; } .topbar nav a { padding: 0 10px; white-space: nowrap; } h1 { font-size: 22px; }
   .task dl, .phase-body dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .task dt, .phase-body dt { margin-top: 8px; }
 }
 @media print { .topbar, .filters, .skip, .tick { display: none; } .group > * { break-inside: avoid; } }`;
