@@ -135,7 +135,7 @@ export function renderTask(task) {
   const open = isOpen(task);
   const blocking = task.blocking && open;
   // Empty fields are left out, and so are values that only say "nothing" (None, n/a, a dash).
-  const EMPTY = /^\s*(none|n\/a|nil|nothing|-|–|—)\.?\s*$/i;
+  const EMPTY = /^\s*(none|n\/a|nil|nothing|-)\.?\s*$/i;
   const field = (label, value) =>
     value && !EMPTY.test(String(value)) ? `<dt>${label}</dt><dd>${linkify(value)}</dd>` : '';
   const steps = (task.steps ?? []).length
