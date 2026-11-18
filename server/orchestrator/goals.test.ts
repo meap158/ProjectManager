@@ -30,6 +30,28 @@ const goal = {
 };
 
 describe('orchestrator goals (PM-433)', () => {
+  it('preserves closure through later edits and records a new closure after reopening', () => {
+    const db = fresh();
+    const g = addGoal(db, 'm', goal);
+    const closed = new Date('2026-11-18T12:00:00Z');
+    expect(updateGoal(db, 'm', g.id, { status: 'achieved', by: 'owner' }, closed).closedAt).toBe(
+      closed.toISOString(),
+    );
+    expect(
+      updateGoal(
+        db,
+        'm',
+        g.id,
+        { note: 'Evidence added', by: 'owner' },
+        new Date('2026-11-19T12:00:00Z'),
+      ).closedAt,
+    ).toBe(closed.toISOString());
+    expect(updateGoal(db, 'm', g.id, { status: 'active', by: 'owner' }).closedAt).toBeUndefined();
+    const dropped = new Date('2026-11-20T12:00:00Z');
+    expect(updateGoal(db, 'm', g.id, { status: 'dropped', by: 'owner' }, dropped).closedAt).toBe(
+      dropped.toISOString(),
+    );
+  });
   it('limits active goals and records progress', () => {
     const db = fresh();
     for (let i = 0; i < MAX_ACTIVE_GOALS; i++) addGoal(db, 'm', goal);

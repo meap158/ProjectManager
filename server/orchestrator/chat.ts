@@ -1050,7 +1050,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
     now = Date.now(),
   ): GoalOutcome {
     const open = g.status === 'active' || g.status === 'paused' || g.status === 'blocked';
-    const end = open ? now : Date.parse(g.updatedAt);
+    const end = open ? now : Date.parse(g.closedAt ?? g.updatedAt);
     const since = Date.parse(g.createdAt);
     let runs = 0;
     for (const c of cards)

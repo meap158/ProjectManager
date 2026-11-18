@@ -194,6 +194,9 @@ export function updateGoal(
   const next: OrchestratorGoal = {
     ...goal,
     ...(change.status ? { status: change.status } : {}),
+    ...(change.status && change.status !== goal.status
+      ? { closedAt: change.status === 'achieved' || change.status === 'dropped' ? at : undefined }
+      : {}),
     ...(change.link || change.unlink ? { cardIds } : {}),
     ...(change.projectIds ? { projectIds: [...new Set(change.projectIds)] } : {}),
     ...(change.criteria || change.addCriteria ? { criteria } : {}),

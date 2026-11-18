@@ -177,6 +177,10 @@ anything.
 
 ## Gotchas
 
+- PM-995: goal closedAt records achieved/dropped transitions and clears on reopening. Later notes
+  must preserve it. Legacy closed goals use updatedAt only as a visibly marked estimate. Goal timing
+  is elapsed wall time, including paused and blocked periods, and stays compact in the header.
+
 - PM-990: chat tool labels must not wrap into vertical letters. Reserve their intrinsic width up to half
   the row and let the summary flex into the remaining space; keep the full-name tooltip.
 

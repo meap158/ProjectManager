@@ -232,7 +232,11 @@ scoped to a session's project (PM-572): the chat writes with `message_worker`, a
 writes back with `message_orchestrator` (question, handoff, blocked, status), and its chat answers with
 `reply_worker`, queues messages for busy sessions and reads answers with `worker_reply`. Goals are
 objectives the chat pursues until a checkable condition holds, brought back by the automatic check
-and shown in a Goals panel under the chat. Like an epic, a goal names its projects (none means all
+and shown in a Goals panel under the chat. Each goal shows its opened time and elapsed wall time
+inline. Achieved and dropped goals show their closed time and fixed total duration. Reopening
+clears the closure; the next close records a new one. Paused and blocked time counts toward elapsed
+time. Older closure times are estimates from the last update and carry an approximation mark.
+Like an epic, a goal names its projects (none means all
 of the orchestrator's) and links the cards that deliver it (PM-448): `set_goal` takes `projects`
 and `cards` and also links card keys named in its own text, `create_card` takes `goalId`,
 `update_goal` takes `linkCards`/`unlinkCards`, and the briefs show each card's status and

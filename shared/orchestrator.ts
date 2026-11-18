@@ -282,6 +282,8 @@ export interface OrchestratorGoal {
   doneWhen: string;
   status: GoalStatus;
   createdAt: string;
+  /** Latest achieved/dropped transition; absent on open or legacy goals. */
+  closedAt?: string;
   updatedAt: string;
   progress: GoalProgress[];
   /** The last automatic check that worked on it (ms). */

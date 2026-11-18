@@ -24,6 +24,7 @@ import { serialPoll } from '../lib/serialPoll';
 import { CheckIcon, CloseIcon, LinkIcon, PauseIcon, PlayIcon, RefreshIcon } from './icons';
 import './orchestrator-chat.css';
 import { sessionLabel } from '../../../shared/sessionLabel';
+import { GoalTiming } from './GoalTiming';
 
 // Goals (PM-433): objectives the orchestrator pursues until they are done. The chat records them
 // when asked ("keep track of X and get it done"), or the owner adds one here; automatic checks
@@ -283,6 +284,7 @@ export function OrchestratorGoals({
           <div className="orchestrator-goal-title">
             <strong>{goal.title}</strong>
             <span className={TONE[goal.status]}>{LABEL[goal.status]}</span>
+            <GoalTiming goal={goal} />
             {(goal.projects ?? []).length ? (
               goal.projects.map((p) => projectTag(p.id, p.name))
             ) : projects.length === 1 ? (

@@ -1,5 +1,10 @@
 # DESIGN.md: design source of truth
 
+Goal headers include compact wrapping timing metadata: opened date, live elapsed wall time for open
+goals, and closed date with fixed total duration for achieved or dropped goals. Exact local timestamps
+are in time-element tooltips. Legacy closure estimates carry an approximation mark. Time includes
+paused and blocked periods; it is not a measure of worker execution time.
+
 Chat tool names stay on one horizontal line, capped at half the row with ellipsis for long names.
 The summary takes the remaining width and truncates independently. Full names remain in tooltips.
 
