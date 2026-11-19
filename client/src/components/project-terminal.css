@@ -406,6 +406,55 @@
   align-items: center;
   padding-right: 4px;
 }
+
+/* Explicit phone slots prevent legacy usage-limit ordering from hiding essential controls. */
+@media (max-width: 600px) {
+  .project-cli-dock > .pane .project-terminal-head:has(> .pane-identity) {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto repeat(3, 36px);
+    gap: 4px;
+  }
+  .project-cli-dock > .pane .project-terminal-head > * {
+    order: 0;
+    grid-row: 1;
+  }
+  .project-cli-dock > .pane .project-terminal-head::after {
+    display: none;
+  }
+  .project-terminal-head > .status-dot {
+    grid-column: 1;
+  }
+  .project-cli-dock > .pane .project-terminal-head:has(> .pane-identity) > .pane-identity {
+    grid-column: 2;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .project-terminal-head > .session-view-switch {
+    grid-column: 3;
+  }
+  .project-terminal-head > .project-actions-toggle {
+    grid-column: 4;
+  }
+  .project-terminal-head > .project-terminal-max {
+    grid-column: 5;
+  }
+  .project-terminal-head > .project-terminal-close {
+    grid-column: 6;
+  }
+  .project-cli-dock
+    > .pane
+    .project-terminal-head
+    > :is(.project-actions-toggle, .project-terminal-max, .project-terminal-close) {
+    width: 36px;
+    min-width: 36px;
+    justify-self: center;
+  }
+  .project-cli-dock > .pane .project-terminal-head > :is(.badge, .session-restart-status) {
+    grid-row: auto;
+    grid-column: 2 / -1;
+    min-width: 0;
+  }
+}
 .project-terminal-head > .project-terminal-close {
   position: static;
   flex-shrink: 0;

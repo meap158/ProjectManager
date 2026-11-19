@@ -3,6 +3,8 @@
 Chat transcripts scroll vertically within their pane. Live activity containers and background thought
 rows shrink to the available width; long thought lines truncate locally. Code blocks, tables and the
 quick-key strip retain their own horizontal scrolling without widening the transcript.
+Phone project CLI headers reserve explicit slots for Chat/CLI, Session actions, fullscreen and Close.
+Long titles shrink into their own slot; usage and restart notices occupy a separate metadata row.
 
 Goal headers include compact wrapping timing metadata: opened date, live elapsed wall time for open
 goals, and closed date with fixed total duration for achieved or dropped goals. Exact local timestamps
