@@ -1,5 +1,9 @@
 # DESIGN.md: design source of truth
 
+Chat transcripts scroll vertically within their pane. Live activity containers and background thought
+rows shrink to the available width; long thought lines truncate locally. Code blocks, tables and the
+quick-key strip retain their own horizontal scrolling without widening the transcript.
+
 Goal headers include compact wrapping timing metadata: opened date, live elapsed wall time for open
 goals, and closed date with fixed total duration for achieved or dropped goals. Exact local timestamps
 are in time-element tooltips. Legacy closure estimates carry an approximation mark. Time includes

@@ -12,6 +12,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding: 12px 12px 4px;
@@ -961,7 +962,10 @@
   max-width: 100%;
 }
 .chat-live,
+.chat-background,
+.chat-background li,
 .chat-prompt-screen {
+  min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }

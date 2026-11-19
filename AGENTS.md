@@ -177,6 +177,9 @@ anything.
 
 ## Gotchas
 
+- PM-1061: chat live/background flex items need min-width: 0 so nowrap activity rows cannot widen
+  the transcript. Keep transcript scrolling vertical and code/table/quick-key scrolling local.
+
 - PM-1059: lightbox gestures ignore secondary buttons and capture image gestures on the image.
   Keep the native image context menu uncanceled; pointer cancellation must not dismiss or swipe.
 

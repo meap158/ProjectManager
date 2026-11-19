@@ -381,6 +381,7 @@ You can also type the **4-character code** manually. Prefer the computer's `.loc
 your phone resolves it: it survives changes to the host's network IP. Mobile chat is available
 for Claude Code, Codex, OpenCode, Grok and verified Antigravity conversations; CLI view shows the
 original screen.
+Long live thought and background activity lines stay within mobile chat panes.
 Goal headers show opened dates, live elapsed time and closed dates with total duration. Older closure
 times are marked as estimates; later edits preserve newly recorded closure times.
 Tool labels stay horizontal, with long names and summaries truncated independently.
