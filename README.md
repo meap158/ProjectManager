@@ -164,6 +164,7 @@ and a mobile chat view. Turn on LAN access and scan a QR code to pair your phone
   Markdown and HTML rendered, and code as source, with arrows, a bounded filmstrip, Info, Copy
   path, Download (any size) and Open (the full file view). Very large folders load in batches with
   a Load more button.
+  Right-click the main picture for native browser actions such as Copy image while keeping the lightbox open.
 - **SOPs:** **Settings > SOPs** checks every project's agent instructions against a shared
   standard (handover notes, roadmap, safe process cleanup, writing style) and turns a gap into a
   card ([docs/SOPS.md](docs/SOPS.md)).

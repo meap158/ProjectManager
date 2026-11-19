@@ -36,6 +36,8 @@ The zoom indicator reports actual pixel scale. Resizing re-fits the image withou
 100% remains an explicit zoom action. The filmstrip renders at most 41 nearby options, with
 full-collection arrow navigation and accessible position counts. The selected thumbnail follows
 the main image and remains visible through navigation and resizing; scroll only the strip.
+Right-clicking the main image keeps the lightbox open and uses the browser's native image menu.
+Secondary buttons never start gestures or dismiss it; canceled gestures never dismiss it either.
 
 Project Overview shows a compact Git branches panel. Current branch and upstream tracking remain
 visible; other local and known remote branches expand into a bounded scrollable list. Long branch

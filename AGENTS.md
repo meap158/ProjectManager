@@ -177,6 +177,9 @@ anything.
 
 ## Gotchas
 
+- PM-1059: lightbox gestures ignore secondary buttons and capture image gestures on the image.
+  Keep the native image context menu uncanceled; pointer cancellation must not dismiss or swipe.
+
 - PM-995: goal closedAt records achieved/dropped transitions and clears on reopening. Later notes
   must preserve it. Legacy closed goals use updatedAt only as a visibly marked estimate. Goal timing
   is elapsed wall time, including paused and blocked periods, and stays compact in the header.

@@ -112,7 +112,9 @@ function Stage({
   }, [natural]);
 
   const down = (event: ReactPointerEvent) => {
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    if (event.button > 0) return;
+    // Keep image-originated events on the image, including the browser's native context menu.
+    (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     gesture.current = {
       start: { x: event.clientX, y: event.clientY },
@@ -135,6 +137,7 @@ function Stage({
     }
   };
   const up = (event: ReactPointerEvent) => {
+    if (event.button > 0 || !pointers.current.has(event.pointerId)) return;
     const g = gesture.current;
     pointers.current.delete(event.pointerId);
     if (pointers.current.size === 0 && g) {
@@ -162,7 +165,10 @@ function Stage({
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={up}
+      onPointerCancel={(event) => {
+        pointers.current.delete(event.pointerId);
+        gesture.current = null;
+      }}
       onDoubleClick={() => {
         setOffset({ x: 0, y: 0 });
         setScale((s) => (s > 1.001 ? 1 : 2));
@@ -174,6 +180,7 @@ function Stage({
         alt={name}
         draggable={false}
         decoding="async"
+        onContextMenu={(event) => event.stopPropagation()}
         style={{
           width: fitted?.w || undefined,
           height: fitted?.h || undefined,

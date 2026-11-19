@@ -8,6 +8,67 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+it('keeps native image menus open and reserves dismissal for primary backdrop clicks', () => {
+  vi.stubGlobal(
+    'PointerEvent',
+    class extends MouseEvent {
+      readonly pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+      }
+    },
+  );
+  const close = vi.fn();
+  render(
+    <ImageViewer
+      items={[
+        {
+          name: 'picture.png',
+          path: 'picture.png',
+          kind: 'file',
+          size: 10,
+          mtime: null,
+          ctime: null,
+          ignored: false,
+          symlink: false,
+          width: 100,
+          height: 100,
+          git: null,
+        },
+      ]}
+      index={0}
+      rawUrl={(p) => p}
+      onIndex={vi.fn()}
+      onClose={close}
+    />,
+  );
+  const image = document.querySelector('.iv-image') as HTMLImageElement;
+  const stage = document.querySelector('.iv-stage') as HTMLDivElement;
+  const imageCapture = vi.fn();
+  const stageCapture = vi.fn();
+  image.setPointerCapture = imageCapture;
+  stage.setPointerCapture = stageCapture;
+  fireEvent.pointerDown(image, { button: 2 });
+  expect(fireEvent.contextMenu(image, { button: 2 })).toBe(true);
+  fireEvent.pointerUp(stage, { button: 2 });
+  expect(imageCapture).not.toHaveBeenCalled();
+  expect(stageCapture).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.pointerDown(image, { button: 0 });
+  expect(imageCapture).toHaveBeenCalledWith(1);
+  fireEvent.pointerUp(image, { button: 0 });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.pointerDown(stage, { button: 0 });
+  fireEvent.pointerCancel(stage);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.pointerDown(stage, { button: 2 });
+  fireEvent.pointerUp(stage, { button: 2 });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.pointerDown(stage, { button: 0 });
+  fireEvent.pointerUp(stage, { button: 0 });
+  expect(close).toHaveBeenCalledTimes(1);
+});
 it('fits tall, wide, small and rotated images inside the usable stage', () => {
   expect(fitImage({ w: 1227, h: 1282 }, { w: 1776, h: 743 })).toMatchObject({ h: 743 });
   const portrait = fitImage({ w: 1227, h: 1282 }, { w: 374, h: 668 });
