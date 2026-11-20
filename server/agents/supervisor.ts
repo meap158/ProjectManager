@@ -1603,6 +1603,9 @@ export class AgentSupervisor {
     this.restarting.set(id, state);
     try {
       await this.stopSession(id);
+      // An explicit retry keeps the pinned target, but may retry transient launch failures
+      // (for example a locked executable during a CLI update). Automatic retries stay guarded.
+      this.resumeFailed.delete(this.logPathFor('session', id));
       state.phase = 'starting';
       if (options.continuePrompt) {
         this.db

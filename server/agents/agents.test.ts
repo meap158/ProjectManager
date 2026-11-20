@@ -2,7 +2,7 @@
 // (the GUI) call it, against real OS processes. `process.execPath` stands in
 // for AI CLIs so the suite never depends on tools being installed.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -145,7 +145,12 @@ describe('providers', () => {
       supervise: true,
     });
     const session = (await created.json()) as AgentSession;
-    const resume = JSON.stringify([NODE, '-e', 'process.exit(1)']);
+    const recovered = path.join(tmp, 'resume-ready');
+    const resume = JSON.stringify([
+      NODE,
+      '-e',
+      `if(!require('node:fs').existsSync(${JSON.stringify(recovered)}))process.exit(1);console.log('resumed-same-target');${LONG}`,
+    ]);
     testDb
       .prepare('UPDATE agent_sessions SET resume_json = ? WHERE id = ?')
       .run(resume, session.id);
@@ -160,8 +165,18 @@ describe('providers', () => {
       testDb.prepare('SELECT resume_json FROM agent_sessions WHERE id = ?').get(session.id)
         ?.resume_json,
     ).toBe(resume);
+    writeFileSync(recovered, 'ready');
     const retry = await call('POST', `/agent-sessions/${session.id}/restart`);
-    expect(retry.status).toBe(409);
+    expect(retry.status).toBe(200);
+    await waitFor(
+      async () => app.supervisor.readSessionOutput(session.id, 0)!.data,
+      (data) => data.includes('resumed-same-target'),
+      'explicit retry recovers the same saved target',
+    );
+    expect(
+      testDb.prepare('SELECT resume_json FROM agent_sessions WHERE id = ?').get(session.id)
+        ?.resume_json,
+    ).toBe(resume);
     await call('DELETE', `/agent-sessions/${session.id}`);
   });
 

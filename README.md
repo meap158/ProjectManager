@@ -67,6 +67,10 @@ It is not a team tracker, a hosted agent runner or an editor. Keep your IDE; thi
 
 ### Sessions that survive restarts
 
+After a failed resume, Restart retries the same saved conversation. This also allows recovery
+from a temporary CLI startup failure, such as a locked executable during an update. It never
+uses a new conversation to hide the failure.
+
 Close the browser without stopping your agents. A separate session host keeps CLI processes
 running across quick server restarts, and active sessions relaunch with their saved conversation
 when the CLI supports resume. Terminal history stays with the session.

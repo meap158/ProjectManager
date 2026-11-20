@@ -1,5 +1,9 @@
 # Master orchestrator
 
+Explicit Restart can retry a failed saved conversation after a transient CLI startup error.
+The pinned conversation stays unchanged; automatic retries retain their failure guard. A CLI
+update failure does not require abandoning its conversation or restarting the whole app.
+
 Requested outcome: a separate orchestrator overseeing all projects or selected projects, checking Board progress, pushing work toward completion, and creating or reusing appropriate agent workers while quota remains.
 
 Implementation in progress. The scheduler is implemented in server/orchestrator/planner.ts.

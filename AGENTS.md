@@ -177,6 +177,10 @@ anything.
 
 ## Gotchas
 
+- PM-1065: explicit Restart retries the pinned conversation after transient startup failures.
+  Keep the automatic failure guard and exact-conversation check. An updater EBUSY is not proof
+  that the saved conversation is missing; never recover by silently starting a fresh one.
+
 - PM-1061: chat live/background flex items need min-width: 0 so nowrap activity rows cannot widen
   the transcript. Keep transcript scrolling vertical and code/table/quick-key scrolling local.
   Phone project CLI headers reserve explicit control columns; usage badges must not move controls
