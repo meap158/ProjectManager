@@ -177,6 +177,9 @@ anything.
 
 ## Gotchas
 
+- PM-1072: Preview's send picker includes running scoped orchestrator chats before project sessions.
+  Honor exclusions and omit unknown scope; a paused scheduler does not stop its running chat.
+
 - PM-1065: explicit Restart retries the pinned conversation after transient startup failures.
   Keep the automatic failure guard and exact-conversation check. An updater EBUSY is not proof
   that the saved conversation is missing; never recover by silently starting a fresh one.

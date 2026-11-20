@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AgentSession } from '../../../shared/types';
+import type { OrchestratorConfig } from '../../../shared/orchestrator';
 import { api } from '../api';
 import {
   PreviewPickDialog,
@@ -14,6 +15,7 @@ import {
 vi.mock('../api', () => ({
   api: {
     listAllSessions: vi.fn(),
+    orchestrators: vi.fn(async () => ({ instances: [] })),
     sendSessionInput: vi.fn(async () => ({ queued: false })),
   },
 }));
@@ -60,6 +62,26 @@ const session = (id: number, projectId: number, patch: Partial<AgentSession> = {
   }) as AgentSession;
 
 describe('the picked element (PM-311)', () => {
+  it('puts scoped running orchestrator chats before project sessions, honoring exclusions', () => {
+    const owners = [
+      { id: 'all', projectIds: [], excludedProjectIds: [] },
+      { id: 'local', projectIds: [7] },
+      { id: 'other', projectIds: [2] },
+      { id: 'excluded', projectIds: [], excludedProjectIds: [7] },
+    ] as unknown as OrchestratorConfig[];
+    const list = [
+      session(1, 7),
+      session(2, 2),
+      session(3, 0, { orchestratorId: 'all' }),
+      session(4, 0, { orchestratorId: 'local' }),
+      session(5, 0, { orchestratorId: 'other' }),
+      session(6, 0, { orchestratorId: 'excluded' }),
+      session(7, 0, { orchestratorId: 'all', status: 'exited' }),
+      session(8, 0, { orchestratorId: 'deleted' }),
+    ];
+    expect(rankSessions(list, 7, owners).map((s) => s.id)).toEqual([3, 4, 1, 2]);
+    expect(rankSessions(list, null, owners).map((s) => s.id)).toEqual([1, 2]);
+  });
   it('keeps known fields only, capped, and refuses what is not an element', () => {
     const el = parsePicked(raw)!;
     expect(el.html.length).toBeLessThanOrEqual(2100);
@@ -135,5 +157,40 @@ describe('the picked element (PM-311)', () => {
     expect(paste!.endsWith('\x1b[201~')).toBe(true);
     expect(enter).toBe('\r');
     expect(await screen.findByText('Sent to Builder.')).toBeTruthy();
+  });
+  it('offers scoped orchestrator chats above project sessions and sends to the chosen chat', async () => {
+    vi.mocked(api.sendSessionInput).mockClear();
+    vi.mocked(api.orchestrators).mockResolvedValueOnce({
+      instances: [{ id: 'owner', name: 'Project lead', projectIds: [7], enabled: false }],
+    } as Awaited<ReturnType<typeof api.orchestrators>>);
+    vi.mocked(api.listAllSessions).mockResolvedValueOnce([
+      session(3, 7, { name: 'Builder' }),
+      session(9, 0, { name: 'Lead chat', orchestratorId: 'owner' }),
+    ]);
+    render(
+      <PreviewPickDialog
+        page={parsePicked(raw)!}
+        element={parsePicked(raw)!}
+        marks={[]}
+        projectId={7}
+        projectNames={new Map([[7, 'OmniProbe']])}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Session/ }).textContent).toContain('Builder'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Session/ }));
+    const options = screen.getAllByRole('option');
+    expect(options[0]!.textContent).toContain('Lead chat');
+    expect(options[0]!.textContent).toContain('Orchestrator · Project lead');
+    expect(options[0]!.textContent).toContain('includes this app');
+    fireEvent.click(options[0]!.querySelector('button')!);
+    fireEvent.change(screen.getByLabelText('What should change?'), {
+      target: { value: 'Fix spacing' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(api.sendSessionInput).toHaveBeenCalledWith(9, '\r'));
+    expect(await screen.findByText('Sent to Lead chat.')).toBeTruthy();
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { AgentSession } from '../../../shared/types';
+import type { OrchestratorConfig } from '../../../shared/orchestrator';
 import { api } from '../api';
 import { sendMessageToSession } from '../sessionSend';
 import { AnnotatedShot } from './AnnotatedShot';
@@ -187,11 +188,26 @@ export function pickedContext(el: PickedElement): string {
 }
 
 /** Live sessions, the app's project first, then the most recently messaged. */
-export function rankSessions(sessions: AgentSession[], projectId: number | null): AgentSession[] {
+export function rankSessions(
+  sessions: AgentSession[],
+  projectId: number | null,
+  orchestrators: readonly OrchestratorConfig[] = [],
+): AgentSession[] {
+  const scoped = new Set(
+    orchestrators
+      .filter(
+        (o) =>
+          projectId !== null &&
+          !o.excludedProjectIds?.includes(projectId) &&
+          (!o.projectIds.length || o.projectIds.includes(projectId)),
+      )
+      .map((o) => o.id),
+  );
   return sessions
-    .filter((s) => s.status === 'running' && !s.orchestratorId)
+    .filter((s) => s.status === 'running' && (!s.orchestratorId || scoped.has(s.orchestratorId)))
     .sort(
       (a, b) =>
+        Number(!!b.orchestratorId) - Number(!!a.orchestratorId) ||
         Number(b.projectId === projectId) - Number(a.projectId === projectId) ||
         (b.lastInputAt ?? '').localeCompare(a.lastInputAt ?? ''),
     );
@@ -236,6 +252,7 @@ export function PreviewPickDialog({
   );
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [orchestrators, setOrchestrators] = useState<OrchestratorConfig[]>([]);
   // The screenshot, retaken by the server at the page's size and scroll (PM-311).
   const [shot, setShot] = useState<string | null>(null);
   const [shotError, setShotError] = useState<string | null>(null);
@@ -301,12 +318,13 @@ export function PreviewPickDialog({
   useEffect(() => {
     dialog.current?.showModal();
     let live = true;
-    api.listAllSessions().then(
-      (all) => {
+    Promise.all([api.listAllSessions(), api.orchestrators().catch(() => ({ instances: [] }))]).then(
+      ([all, state]) => {
         if (!live) return;
-        const ranked = rankSessions(all, projectId);
+        setOrchestrators(state.instances);
+        const ranked = rankSessions(all, projectId, state.instances);
         setSessions(ranked);
-        setTarget((t) => t ?? ranked[0]?.id ?? null);
+        setTarget((t) => t ?? ranked.find((s) => !s.orchestratorId)?.id ?? ranked[0]?.id ?? null);
       },
       () => live && setSessions([]),
     );
@@ -475,8 +493,14 @@ export function PreviewPickDialog({
                   ? sessions.map((s) =>
                       sessionOption(
                         s,
-                        projectNames.get(s.projectId) ?? 'All projects',
-                        s.projectId === projectId ? 'this app' : undefined,
+                        s.orchestratorId
+                          ? `Orchestrator · ${orchestrators.find((o) => o.id === s.orchestratorId)?.name ?? s.name}`
+                          : (projectNames.get(s.projectId) ?? 'All projects'),
+                        s.orchestratorId
+                          ? 'includes this app'
+                          : s.projectId === projectId
+                            ? 'this app'
+                            : undefined,
                       ),
                     )
                   : [
