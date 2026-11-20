@@ -19,15 +19,18 @@ describe('agent permissions', () => {
       '--resume',
       'x',
     ]);
-    // Before a subcommand, where Codex expects global flags. Full access also stops the
-    // approval prompts: sandbox alone does not, the approval policy still asks by default.
-    expect(withPermissions('codex', 'full', ['codex', 'resume', 'id'], {}).command).toEqual([
+    // Resume has its own options. Board configuration can precede the subcommand.
+    expect(
+      withPermissions('codex', 'full', ['codex', '-c', 'feature=true', 'resume', 'id'], {}).command,
+    ).toEqual([
       'codex',
+      '-c',
+      'feature=true',
+      'resume',
       '--sandbox',
       'danger-full-access',
       '--ask-for-approval',
       'never',
-      'resume',
       'id',
     ]);
     expect(withPermissions('grok', 'edit', ['grok'], {}).command).toEqual([
@@ -50,11 +53,14 @@ describe('agent permissions', () => {
 
   it('sets OpenCode through its permission config, merged with existing config', () => {
     const { env } = withPermissions('opencode', 'read', ['opencode'], {
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: { projectmanager: {} } }),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        mcp: { projectmanager: {} },
+        permission: { edit: 'allow', doom_loop: 'ask' },
+      }),
     });
     expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({
       mcp: { projectmanager: {} },
-      permission: { edit: 'deny', bash: 'ask', webfetch: 'allow' },
+      permission: { edit: 'deny', bash: 'ask', webfetch: 'allow', doom_loop: 'ask' },
     });
   });
 
@@ -164,12 +170,12 @@ describe('Claude Code mode across a relaunch', () => {
     expect(claudeModeOnScreen('● Done.\n> \n  ? for shortcuts\n')).toBeNull();
   });
 
-  it('keeps the mode it was in instead of the Settings default, never raising to bypass', () => {
+  it('applies explicit Settings levels over the previous mode', () => {
     const argv = ['claude', '--resume', 'x'];
     expect(withPermissions('claude', 'edit', argv, {}, 'auto').command).toEqual([
       'claude',
       '--permission-mode',
-      'auto',
+      'acceptEdits',
       '--resume',
       'x',
     ]);
@@ -184,7 +190,7 @@ describe('Claude Code mode across a relaunch', () => {
     expect(withPermissions('claude', 'full', argv, {}, 'bypassPermissions').command[2]).toBe(
       'bypassPermissions',
     );
-    // Nothing shown: the Settings level, as before.
+    expect(withPermissions('claude', 'read', argv, {}, 'acceptEdits').command[2]).toBe('plan');
     expect(withPermissions('claude', 'edit', argv, {}, null).command[2]).toBe('acceptEdits');
     // Other CLIs are untouched by a carried Claude mode.
     expect(withPermissions('codex', 'edit', ['codex'], {}, 'auto').command).toEqual([

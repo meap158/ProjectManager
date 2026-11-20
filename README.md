@@ -86,6 +86,8 @@ when the CLI supports resume. Terminal history stays with the session.
 Run **Claude Code, Codex, Grok, Antigravity and OpenCode** side by side. Name sessions, filter
 the list, or watch up to four terminal panes. See which sessions are working, idle or waiting
 for you, and switch saved Codex and Claude accounts under **Settings > Agent CLIs**.
+**Settings > Agent permissions** applies your global level or per-provider override when a
+session starts or relaunches, including when it resumes after an account switch.
 
 </td>
 </tr>

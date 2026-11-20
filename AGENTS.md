@@ -177,6 +177,10 @@ anything.
 
 ## Gotchas
 
+- PM-1075: Codex resume takes permission flags on the resume subcommand. Claude carries a
+  session mode only under auto or CLI default. OpenCode merges the selected level's rules
+  into its existing configuration.
+
 - PM-1072: Preview's send picker includes running scoped orchestrator chats before project sessions.
   Honor exclusions and omit unknown scope; a paused scheduler does not stop its running chat.
 
