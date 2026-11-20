@@ -3,6 +3,11 @@
 Preview's send picker lists running orchestrator chats scoped to the current project before its
 regular sessions. Their secondary line names the orchestrator and marks that scope includes this
 app. Excluded projects are omitted. The existing regular-session default selection is retained.
+The handoff includes the project name and ID, the previewed website origin, page URL and title,
+viewport, and selected element details. The checked Screenshot option uploads the annotated PNG
+and sends its returned path before the prompt. Both live-page and screenshot annotation toolbars
+start near the bottom of their stage, move by dragging the leading grip, and stay inside the stage.
+The grip also moves with arrow keys and Home restores its starting position.
 
 Chat transcripts scroll vertically within their pane. Live activity containers and background thought
 rows shrink to the available width; long thought lines truncate locally. Code blocks, tables and the

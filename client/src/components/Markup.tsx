@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 
 // Drawing marks for the Preview picker (PM-311), shared by the live page (a layer over the frame,
 // as in the Claude app) and the screenshot in the send dialog: pen, box and text in a few colours,
@@ -370,8 +378,120 @@ export function MarkupToolbar({
     ['box', 'Box', BoxIcon],
     ['text', 'Text', TextIcon],
   ] as const;
+  const toolbar = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+
+  const bounds = () => {
+    const node = toolbar.current;
+    const parent = node?.parentElement;
+    if (!node || !parent) return null;
+    const outer = parent.getBoundingClientRect();
+    const inner = node.getBoundingClientRect();
+    return {
+      width: outer.width,
+      height: outer.height,
+      toolbarWidth: inner.width,
+      toolbarHeight: inner.height,
+    };
+  };
+  const clamp = (left: number, top: number) => {
+    const size = bounds();
+    if (!size) return { left: Math.max(0, left), top: Math.max(0, top) };
+    return {
+      left: Math.max(0, Math.min(size.width - size.toolbarWidth, left)),
+      top: Math.max(0, Math.min(size.height - size.toolbarHeight, top)),
+    };
+  };
+  const currentPosition = () => {
+    const node = toolbar.current;
+    const parent = node?.parentElement;
+    if (!node || !parent) return { left: 0, top: 0 };
+    const outer = parent.getBoundingClientRect();
+    const inner = node.getBoundingClientRect();
+    return { left: inner.left - outer.left, top: inner.top - outer.top };
+  };
+  const toolbarStyle: CSSProperties | undefined = position
+    ? {
+        left: position.left,
+        top: position.top,
+        right: 'auto',
+        bottom: 'auto',
+        margin: 0,
+        transform: 'none',
+      }
+    : undefined;
+
+  const moveByKeyboard = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setPosition(null);
+      return;
+    }
+    const step = event.shiftKey ? 4 : 16;
+    const delta = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    }[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const current = position ?? currentPosition();
+    setPosition(clamp(current.left + delta.x, current.top + delta.y));
+  };
+
   return (
-    <div className={`shot-tools ${className}`} role="toolbar" aria-label={label}>
+    <div
+      ref={toolbar}
+      className={`shot-tools ${className}`}
+      role="toolbar"
+      aria-label={label}
+      style={toolbarStyle}
+    >
+      <button
+        type="button"
+        className="shot-tool shot-tool-move"
+        aria-label="Move annotation toolbar"
+        aria-description="Drag to move. Use arrow keys to move it, or Home to reset its position."
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home"
+        title="Drag to move. Arrow keys move it; Home resets."
+        onKeyDown={moveByKeyboard}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          const current = position ?? currentPosition();
+          drag.current = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            left: current.left,
+            top: current.top,
+          };
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current;
+          if (!start || start.pointerId !== event.pointerId) return;
+          setPosition(
+            clamp(start.left + event.clientX - start.x, start.top + event.clientY - start.y),
+          );
+        }}
+        onPointerUp={(event) => {
+          if (drag.current?.pointerId === event.pointerId) drag.current = null;
+        }}
+        onPointerCancel={(event) => {
+          if (drag.current?.pointerId === event.pointerId) drag.current = null;
+        }}
+      >
+        <MoveIcon />
+      </button>
       {tools.map(([t, name, Icon]) => (
         <button
           key={t}
@@ -463,6 +583,15 @@ function UndoIcon() {
     <svg {...icon}>
       <path d="M9 14 4 9l5-5" />
       <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </svg>
+  );
+}
+function MoveIcon() {
+  return (
+    <svg {...icon}>
+      <circle cx="12" cy="5" r="1" fill="currentColor" />
+      <circle cx="12" cy="12" r="1" fill="currentColor" />
+      <circle cx="12" cy="19" r="1" fill="currentColor" />
     </svg>
   );
 }

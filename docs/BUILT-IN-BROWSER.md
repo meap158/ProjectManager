@@ -223,12 +223,18 @@ the foot of the Preview with Select, Draw, Box and Text, four colours, Undo, the
 the drawing tools put a transparent layer over the page, which covers it exactly, so marks are in
 the page's CSS pixels. Add to chat asks the page where it is now and opens the dialog with the
 element, if any, and the marks; marks alone, without an element, are fine too.
+Both this toolbar and the screenshot annotation toolbar move by dragging the leading grip. Focus
+the grip and use arrow keys to move it or Home to restore its default position; it stays within
+the current preview stage.
 
 The app accepts the message only from the shown tab's frame while picking, keeps known fields of
 bounded size (`parsePicked`, `parsePage`), and the dialog shows "What should change?", the context (editable,
-with the app's own address rather than the proxy's), and a session to send to (the app's project
-first, then the most recently messaged). Sending types it into that session after whatever is in
-its input and presses Enter; it never clears the input.
+with the app's own address rather than the proxy's), and a session to send to (scoped orchestrator
+chats first, then the app's project and the most recently messaged). The context includes the
+project name and ID, website origin, page address/title/viewport and picked-element details. When
+Screenshot is checked, the edited PNG is uploaded to that session and its returned path is sent
+before the prompt. Sending types it into that session after whatever is in its input and presses
+Enter; it never clears the input.
 
 **Screenshot and annotation.** The app cannot capture a framed page of another origin, so the
 server retakes it (`server/previewCapture.ts`, `POST /api/preview-capture`): a headless Chrome, or

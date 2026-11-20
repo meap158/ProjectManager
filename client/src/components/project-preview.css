@@ -703,7 +703,10 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: calc(100% - 12px);
   padding: 4px;
+  flex-wrap: wrap;
+  justify-content: center;
   transform: translateX(-50%);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -725,6 +728,13 @@
   background: var(--surface-hover);
   color: var(--text);
 }
+.shot-tool-move {
+  cursor: grab;
+  touch-action: none;
+}
+.shot-tool-move:active {
+  cursor: grabbing;
+}
 .shot-tool[aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -739,6 +749,7 @@
   outline-offset: 1px;
 }
 .shot-sep {
+  flex: none;
   width: 1px;
   height: 18px;
   margin: 0 4px;
@@ -746,6 +757,7 @@
 }
 .shot-colors {
   display: inline-flex;
+  flex: none;
   gap: 2px;
 }
 .shot-color {

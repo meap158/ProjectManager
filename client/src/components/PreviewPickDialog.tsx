@@ -1,4 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { AgentSession } from '../../../shared/types';
 import type { OrchestratorConfig } from '../../../shared/orchestrator';
 import { api } from '../api';
@@ -187,6 +195,59 @@ export function pickedContext(el: PickedElement): string {
   return lines.join('\n');
 }
 
+/** The preview handoff names the project and website before the page or picked-element details. */
+export function previewHandoffContext(
+  page: PickedPage,
+  projectId: number | null,
+  projectName: string | undefined,
+  element: PickedElement | null,
+  marks: Shape[],
+): string {
+  const pageUrl = appUrl(page.url);
+  let website = pageUrl;
+  try {
+    website = new URL(pageUrl).origin;
+  } catch {
+    // A malformed page address still appears in the page details below.
+  }
+  const project =
+    projectName?.trim() || (projectId === null ? 'Unassigned project' : `Project ${projectId}`);
+  const details = element
+    ? [
+        pickedContext(element),
+        marks.length
+          ? `The screenshot also shows my ${marks.length === 1 ? 'mark' : `${marks.length} marks`}.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : pageContext(page, marks.length);
+  return [
+    `Project: ${project}${projectId === null ? '' : ` (ID ${projectId})`}`,
+    `Previewed website: ${website}`,
+    details,
+  ].join('\n');
+}
+
+/** Upload the optional annotated image first so the selected session can read it by path. */
+export async function sendPreviewMessage(
+  session: AgentSession,
+  text: string,
+  screenshotData: string | null,
+): Promise<boolean> {
+  const imagePaths: string[] = [];
+  if (screenshotData) {
+    const { path } = await api.uploadSessionImage(session.id, {
+      name: 'preview-annotation.png',
+      type: 'image/png',
+      data: screenshotData,
+    });
+    if (!path) throw new Error('The screenshot upload did not return a file path.');
+    imagePaths.push(path);
+  }
+  return sendMessageToSession(session, text, imagePaths);
+}
+
 /** Live sessions, the app's project first, then the most recently messaged. */
 export function rankSessions(
   sessions: AgentSession[],
@@ -243,23 +304,30 @@ export function PreviewPickDialog({
   const [target, setTarget] = useState<number | null>(null);
   const [request, setRequest] = useState('');
   const [context, setContext] = useState(() =>
-    element
-      ? pickedContext(element) +
-        (marks.length
-          ? `\nThe screenshot also shows my ${marks.length === 1 ? 'mark' : `${marks.length} marks`}.`
-          : '')
-      : pageContext(page, marks.length),
+    previewHandoffContext(
+      page,
+      projectId,
+      projectId === null ? undefined : projectNames.get(projectId),
+      element,
+      marks,
+    ),
   );
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [orchestrators, setOrchestrators] = useState<OrchestratorConfig[]>([]);
   // The screenshot, retaken by the server at the page's size and scroll (PM-311).
   const [shot, setShot] = useState<string | null>(null);
+  const [shotReady, setShotReady] = useState(false);
   const [shotError, setShotError] = useState<string | null>(null);
   const [includeShot, setIncludeShot] = useState(true);
   // Where the capture found the element (CSS pixels of the captured page); null: not found.
   const [found, setFound] = useState<PickedElement['rect'] | null>(null);
   const exportShot = useRef<(() => string) | null>(null);
+  const markShotReady = useCallback(() => setShotReady(true), []);
+  const markShotError = useCallback(() => {
+    setShotError('The screenshot could not be loaded for annotation.');
+    setIncludeShot(false);
+  }, []);
   const size = captureSize(page);
   const where = useMemo(
     () => /^https?:\/\/localhost:(\d+)(\/.*)?$/.exec(appUrl(page.url)),
@@ -305,9 +373,16 @@ export function PreviewPickDialog({
         (blob) => {
           if (!live) return;
           url = URL.createObjectURL(blob);
+          setShotReady(false);
+          setShotError(null);
           setShot(url);
         },
-        (e: Error) => live && setShotError(e.message),
+        (e: Error) => {
+          if (!live) return;
+          setShotReady(false);
+          setShotError(e.message);
+          setIncludeShot(false);
+        },
       );
     return () => {
       live = false;
@@ -346,17 +421,12 @@ export function PreviewPickDialog({
       const text = [request.trim(), '', about, context.trim()]
         .filter((line, i) => i > 0 || line)
         .join('\n');
-      const images: string[] = [];
-      const data = includeShot && shot ? exportShot.current?.() : '';
-      if (data) {
-        const { path } = await api.uploadSessionImage(chosen.id, {
-          name: `preview-${element?.tag ?? 'page'}.png`,
-          type: 'image/png',
-          data,
-        });
-        images.push(path);
-      }
-      const queued = await sendMessageToSession(chosen, text, images);
+      const data = includeShot && shotReady ? exportShot.current?.() : '';
+      if (includeShot && shotReady && !data)
+        throw new Error(
+          'Could not prepare the annotated screenshot. Turn Screenshot off to send without it.',
+        );
+      const queued = await sendPreviewMessage(chosen, text, data || null);
       setStatus(
         queued
           ? `Queued for ${chosen.name}: it is down and gets it on relaunch.`
@@ -420,8 +490,8 @@ export function PreviewPickDialog({
               <label className={`pick-check${includeShot && shot ? ' is-checked' : ''}`}>
                 <input
                   type="checkbox"
-                  checked={includeShot}
-                  disabled={!shot}
+                  checked={includeShot && !!where && !shotError}
+                  disabled={!shotReady}
                   onChange={(e) => setIncludeShot(e.target.checked)}
                 />
                 <span className="pick-check-box" aria-hidden="true">
@@ -442,8 +512,8 @@ export function PreviewPickDialog({
                 {!where
                   ? 'Not available for this address'
                   : (shotError ??
-                    (!shot
-                      ? 'Taking it…'
+                    (!shotReady
+                      ? 'Preparing screenshot…'
                       : snapshot
                         ? 'As you saw it'
                         : 'Retaken by ProjectManager'))}
@@ -456,8 +526,11 @@ export function PreviewPickDialog({
               >
                 {shot ? (
                   <AnnotatedShot
+                    key={shot}
                     src={shot}
                     exportRef={exportShot}
+                    onReady={markShotReady}
+                    onError={markShotError}
                     initial={[
                       ...(found
                         ? [
@@ -540,7 +613,10 @@ export function PreviewPickDialog({
             <button type="button" className="btn" onClick={() => dialog.current?.close()}>
               Cancel
             </button>
-            <button className="btn btn-primary" disabled={busy || !chosen}>
+            <button
+              className="btn btn-primary"
+              disabled={busy || !chosen || (!!where && !shotError && !shotReady)}
+            >
               {busy ? 'Sending…' : 'Send'}
             </button>
           </div>

@@ -150,7 +150,9 @@ and a mobile chat view. Turn on LAN access and scan a QR code to pair your phone
 ### Recently added
 
 - **Preview:** a built-in browser lists the apps running on your `localhost` ports. Pick an
-  element on the page, mark up a screenshot of it and send both to a CLI session. Over LAN or
+  element on the page, mark up a screenshot of it and send both to a CLI session with the project,
+  website address and element details. The annotation toolbar can be moved by its grip or with
+  arrow keys. Over LAN or
   remote access, a headless browser on the host streams frames and input when Chrome or Edge is
   installed, falling back to the read-only path proxy.
   Stable remote links can use sharp motion even at higher round-trip times; lost frame acknowledgements

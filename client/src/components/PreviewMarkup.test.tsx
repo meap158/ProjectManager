@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { scaleShapes, type Shape } from './Markup';
+import { MarkupToolbar, scaleShapes, type Shape } from './Markup';
 import { PreviewMarkup } from './PreviewMarkup';
 import { captureSize, pageContext } from './PreviewPickDialog';
 
@@ -92,6 +92,83 @@ describe('marking up the live page (PM-311)', () => {
     expect(added.page.scroll.y).toBe(900);
     expect(added.element.selector).toBe('main > h2');
     expect(added.marks).toEqual([]);
+  });
+});
+
+describe('movable annotation toolbar (PM-1073)', () => {
+  it('moves with pointer input, stays inside its preview, and resets with Home', () => {
+    const { container } = render(
+      <MarkupToolbar
+        tool="pen"
+        onTool={() => {}}
+        color="red"
+        onColor={() => {}}
+        canUndo={false}
+        onUndo={() => {}}
+        label="Mark up the page"
+      />,
+    );
+    const toolbar = container.firstElementChild as HTMLElement;
+    const grip = screen.getByRole('button', { name: 'Move annotation toolbar' });
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+      }) as DOMRect;
+    vi.spyOn(toolbar.parentElement!, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 100));
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(80, 60, 100, 30));
+
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 40, clientY: 35 });
+    expect(toolbar.style.left).toBe('100px');
+    expect(toolbar.style.top).toBe('70px');
+    fireEvent.pointerUp(grip, { pointerId: 1 });
+
+    fireEvent.keyDown(grip, { key: 'Home' });
+    expect(toolbar.style.left).toBe('');
+    expect(toolbar.style.top).toBe('');
+  });
+
+  it('moves with the keyboard and advertises the controls accessibly', () => {
+    const { container } = render(
+      <MarkupToolbar
+        tool="pen"
+        onTool={() => {}}
+        color="red"
+        onColor={() => {}}
+        canUndo={false}
+        onUndo={() => {}}
+        label="Mark up the page"
+      />,
+    );
+    const toolbar = container.firstElementChild as HTMLElement;
+    const grip = screen.getByRole('button', { name: 'Move annotation toolbar' });
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+      }) as DOMRect;
+    vi.spyOn(toolbar.parentElement!, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 240, 120));
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(60, 50, 100, 30));
+
+    fireEvent.keyDown(grip, { key: 'ArrowRight' });
+    expect(toolbar.style.left).toBe('76px');
+    fireEvent.keyDown(grip, { key: 'ArrowDown', shiftKey: true });
+    expect(toolbar.style.top).toBe('54px');
+    expect(grip.getAttribute('aria-keyshortcuts')).toContain('Home');
+    expect(grip.getAttribute('aria-description')).toContain('arrow keys');
   });
 });
 

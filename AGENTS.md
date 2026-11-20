@@ -180,6 +180,10 @@ anything.
 - PM-1072: Preview's send picker includes running scoped orchestrator chats before project sessions.
   Honor exclusions and omit unknown scope; a paused scheduler does not stop its running chat.
 
+- PM-1073: Preview handoffs name the project and website origin, include page and picked-element
+  details, and upload the edited PNG when Screenshot is checked. The annotation toolbar's leading
+  grip supports pointer/touch drag; arrow keys move it and Home resets it within the preview stage.
+
 - PM-1065: explicit Restart retries the pinned conversation after transient startup failures.
   Keep the automatic failure guard and exact-conversation check. An updater EBUSY is not proof
   that the saved conversation is missing; never recover by silently starting a fresh one.

@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useState, type MutableRefObject } from 'react';
 import {
   MARK_COLORS,
   MarkupLayer,
@@ -18,12 +18,18 @@ export function AnnotatedShot({
   src,
   initial,
   exportRef,
+  onReady,
+  onError,
 }: {
   src: string;
   /** Drawn first: the picked element's box and the live page's marks, in image pixels. */
   initial: Shape[];
   /** Filled with a function returning the annotated image as base64 PNG. */
   exportRef: MutableRefObject<(() => string) | null>;
+  /** Called after the capture image is decoded and can be exported with its annotations. */
+  onReady: () => void;
+  /** Called if the screenshot cannot be loaded for annotation. */
+  onError: () => void;
 }) {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [shapes, setShapes] = useState<Shape[]>(initial);
@@ -31,12 +37,25 @@ export function AnnotatedShot({
   const [color, setColor] = useState<string>(MARK_COLORS[0]);
 
   useEffect(() => {
+    let live = true;
     const img = new Image();
-    img.onload = () => setImage(img);
+    img.onload = () => {
+      if (!live) return;
+      setImage(img);
+      onReady();
+    };
+    img.onerror = () => {
+      if (live) onError();
+    };
     img.src = src;
-  }, [src]);
+    return () => {
+      live = false;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [onError, onReady, src]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     exportRef.current = () => {
       if (!image) return '';
       const out = document.createElement('canvas');
@@ -47,7 +66,10 @@ export function AnnotatedShot({
       paint(ctx, image, shapes, out.width, out.height);
       return out.toDataURL('image/png').split(',')[1] ?? '';
     };
-  });
+    return () => {
+      exportRef.current = null;
+    };
+  }, [image, shapes, exportRef]);
 
   return (
     <div className={`shot${image ? ' is-ready' : ''}`}>

@@ -9,14 +9,33 @@ import {
   appUrl,
   parsePicked,
   pickedContext,
+  previewHandoffContext,
   rankSessions,
+  sendPreviewMessage,
 } from './PreviewPickDialog';
 
+vi.mock('./AnnotatedShot', async () => {
+  const { useEffect } = await import('react');
+  return {
+    AnnotatedShot: ({
+      exportRef,
+      onReady,
+    }: {
+      exportRef: { current: (() => string) | null };
+      onReady: () => void;
+    }) => {
+      exportRef.current = () => 'c2NyZWVuc2hvdA==';
+      useEffect(() => onReady(), [onReady]);
+      return <div role="img" aria-label="Annotated screenshot" />;
+    },
+  };
+});
 vi.mock('../api', () => ({
   api: {
     listAllSessions: vi.fn(),
     orchestrators: vi.fn(async () => ({ instances: [] })),
     sendSessionInput: vi.fn(async () => ({ queued: false })),
+    uploadSessionImage: vi.fn(async () => ({ path: 'C:\\preview.png' })),
   },
 }));
 beforeAll(() => {
@@ -26,8 +45,16 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: vi.fn(() => 'blob:preview-shot'),
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const raw = {
   url: 'http://p3000.localhost:5180/reports?x=1',
@@ -106,6 +133,94 @@ describe('the picked element (PM-311)', () => {
     expect(text).toContain('Page: OmniProbe · http://localhost:3000/reports?x=1');
     expect(text).toContain('React component: SectionTitle (inside AtlasPage)');
     expect(text).toContain('Accessibility: heading, "Largest"');
+  });
+
+  it('includes the project, website origin and element details in the handoff context', () => {
+    const context = previewHandoffContext(parsePicked(raw)!, 7, 'OmniProbe', parsePicked(raw)!, []);
+    expect(context).toContain('Project: OmniProbe (ID 7)');
+    expect(context).toContain('Previewed website: http://localhost:3000');
+    expect(context).toContain('Page: OmniProbe · http://localhost:3000/reports?x=1');
+    expect(context).toContain('React component: SectionTitle (inside AtlasPage)');
+  });
+
+  it('uploads the annotated PNG and sends its returned path before the message', async () => {
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.sendSessionInput).mockClear();
+    const target = session(3, 7, { name: 'Builder' });
+    await sendPreviewMessage(target, 'Update this page', 'YW5ub3RhdGVkLXBuZw==');
+    expect(api.uploadSessionImage).toHaveBeenCalledWith(3, {
+      name: 'preview-annotation.png',
+      type: 'image/png',
+      data: 'YW5ub3RhdGVkLXBuZw==',
+    });
+    expect(vi.mocked(api.sendSessionInput).mock.calls.map((call) => call[1])).toEqual([
+      '\x1b[200~C:\\preview.png\x1b[201~',
+      '\x1b[200~Update this page\x1b[201~',
+      '\r',
+    ]);
+  });
+
+  it('does not upload an image when the screenshot is excluded', async () => {
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.sendSessionInput).mockClear();
+    await sendPreviewMessage(session(3, 7), 'Update this page', null);
+    expect(api.uploadSessionImage).not.toHaveBeenCalled();
+    expect(api.sendSessionInput).toHaveBeenCalledTimes(2);
+  });
+
+  it('uploads the screenshot to a scoped orchestrator session', async () => {
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.sendSessionInput).mockClear();
+    const target = session(12, 7, { orchestratorId: 'project-lead' });
+    await sendPreviewMessage(target, 'Update this page', 'YW5ub3RhdGVkLXBuZw==');
+    expect(api.uploadSessionImage).toHaveBeenCalledWith(12, {
+      name: 'preview-annotation.png',
+      type: 'image/png',
+      data: 'YW5ub3RhdGVkLXBuZw==',
+    });
+    expect(api.sendSessionInput).toHaveBeenCalledWith(12, '\x1b[200~C:\\preview.png\x1b[201~');
+  });
+
+  it('uploads the screenshot from the dialog when its checkbox is on', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: () => null },
+        blob: async () => new Blob(['captured page']),
+      })),
+    );
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.sendSessionInput).mockClear();
+    vi.mocked(api.listAllSessions).mockResolvedValue([session(3, 7, { name: 'Builder' })]);
+    render(
+      <PreviewPickDialog
+        page={parsePicked(raw)!}
+        element={parsePicked(raw)!}
+        marks={[]}
+        projectId={7}
+        projectNames={new Map([[7, 'OmniProbe']])}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(await screen.findByRole('img', { name: 'Annotated screenshot' })).toBeTruthy();
+    const screenshot = screen.getByRole('checkbox', { name: 'Screenshot' }) as HTMLInputElement;
+    await waitFor(() => expect(screenshot.disabled).toBe(false));
+    expect(screenshot.checked).toBe(true);
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(api.uploadSessionImage).toHaveBeenCalledTimes(1));
+    expect(api.uploadSessionImage).toHaveBeenCalledWith(3, {
+      name: 'preview-annotation.png',
+      type: 'image/png',
+      data: 'c2NyZWVuc2hvdA==',
+    });
+    expect(api.sendSessionInput).toHaveBeenCalledWith(3, '\x1b[200~C:\\preview.png\x1b[201~');
   });
 
   it("lists running sessions, the app's project first, then the most recently messaged", () => {
