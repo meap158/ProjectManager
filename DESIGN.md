@@ -1,5 +1,8 @@
 # DESIGN.md: design source of truth
 
+Grok account settings show a dismissible status above the account list when a CLI sign-in
+refreshes the matching saved login.
+
 Preview's send picker lists running orchestrator chats scoped to the current project before its
 regular sessions. Their secondary line names the orchestrator and marks that scope includes this
 app. Excluded projects are omitted. The existing regular-session default selection is retained.

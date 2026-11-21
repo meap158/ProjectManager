@@ -72,6 +72,12 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
   const [state, setState] = useState<NativeAccountsState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dismissedRefresh, dismissRefresh] = useViewPreference<string>(
+    'pm.accounts.grok.dismissedLoginRefresh',
+    '',
+    (value): value is string => typeof value === 'string',
+  );
+  const loginRefresh = isGrok ? state?.loginRefresh : undefined;
   const acting = useRef(false),
     fileRef = useRef<HTMLInputElement>(null),
     switchHelpRef = useRef<HTMLDialogElement>(null);
@@ -399,6 +405,18 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
             <p className="faint" role="status">
               {state.authNote}
             </p>
+          )}
+          {loginRefresh && loginRefresh.id !== dismissedRefresh && (
+            <div className="codex-accounts-toolbar">
+              <span role="status">Saved Grok login refreshed for {loginRefresh.accountName}.</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => dismissRefresh(loginRefresh.id)}
+              >
+                Dismiss
+              </button>
+            </div>
           )}
           <p className="faint">
             Switching changes the login for new {title} launches. Existing sessions keep their login

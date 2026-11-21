@@ -73,6 +73,43 @@ it('lists saved profiles but refuses to overwrite a malformed live login', async
   await expect(service.switch(saved.id)).rejects.toThrow('Invalid Grok credential JSON');
   expect(readFileSync(file, 'utf8')).toBe('{"partial":');
 });
+it('refreshes an expired saved login after the same Grok identity signs in again', async () => {
+  const { service, file } = setup();
+  const id = (
+    await service.import(
+      auth('a@example.com', 'old', 'team-a', undefined, '2000-01-01T00:00:00Z'),
+      'Work',
+    )
+  ).accounts[0]!.id;
+  writeFileSync(file, '{}');
+  service.observeLogin();
+  const fresh = auth('a@example.com', 'fresh');
+  writeFileSync(file, fresh);
+  service.observeLogin();
+  const notice = service.state().loginRefresh;
+  expect(notice).toMatchObject({ accountName: 'Work' });
+  expect(service.state().loginRefresh).toEqual(notice);
+  writeFileSync(file, '{}');
+  await service.switch(id);
+  expect(readFileSync(file, 'utf8')).toBe(fresh);
+});
+
+it('does not replace a saved login based on email alone or a different team', async () => {
+  const { service, file } = setup();
+  const emailOnly = (token: string) =>
+    JSON.stringify({ 'https://auth.x.ai': { email: 'a@example.com', key: token } });
+  const original = emailOnly('old');
+  const id = (await service.import(original)).accounts[0]!.id;
+  writeFileSync(file, '{}');
+  service.state();
+  for (const live of [emailOnly('new'), auth('a@example.com', 'new', 'other-team')]) {
+    writeFileSync(file, live);
+    expect(service.state().loginRefresh).toBeUndefined();
+  }
+  writeFileSync(file, '{}');
+  await service.switch(id);
+  expect(readFileSync(file, 'utf8')).toBe(original);
+});
 it('parses only trusted issuer entries and separates teams while preserving identity over token rotation', () => {
   expect(parseGrokAuth(auth('a@example.com', 'new')).id).toBe(
     parseGrokAuth(auth('a@example.com', 'old')).id,

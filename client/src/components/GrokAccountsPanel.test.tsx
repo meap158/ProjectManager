@@ -41,6 +41,22 @@ const account = {
     ],
   },
 };
+it('lets the owner dismiss a saved-login refresh notice across panel reloads', async () => {
+  vi.mocked(api.getGrokAccounts).mockResolvedValue({
+    available: true,
+    accounts: [account],
+    loginRefresh: { id: 'refresh-1', accountName: 'Personal' },
+  });
+  const panel = render(<NativeAccountsPanel providerId="grok" />);
+  const notice = 'Saved Grok login refreshed for Personal.';
+  expect(await screen.findByText(notice)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByText(notice)).toBeNull();
+  panel.unmount();
+  render(<NativeAccountsPanel providerId="grok" />);
+  await screen.findByRole('button', { name: 'Switch to account Personal' });
+  expect(screen.queryByText(notice)).toBeNull();
+});
 it('shows saved profiles and the live-login explanation together', async () => {
   vi.mocked(api.getGrokAccounts).mockResolvedValue({
     available: true,

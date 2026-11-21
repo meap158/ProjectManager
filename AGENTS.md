@@ -177,6 +177,10 @@ anything.
 
 ## Gotchas
 
+- PM-1086: automatically refresh saved Grok credentials only from a matching live login with
+  the same issuer, provider principal and team. Email alone does not authorize replacement.
+  The renewal notice contains account metadata only.
+
 - PM-1076: Codex terminal input leaves a longer gap between paste and Enter, including
   when reconnecting to a persistent PTY host. Chat treats a matching transcript entry as
   confirmation and does not resend a prompt when the outcome is uncertain.

@@ -568,6 +568,7 @@ export class AgentSupervisor {
           console.error('[agents] claude account rotation:', e);
         }
         try {
+          this.grokAccounts?.observeLogin();
           this.tickGrokRotation();
         } catch (e) {
           console.error('[agents] grok account rotation:', e);

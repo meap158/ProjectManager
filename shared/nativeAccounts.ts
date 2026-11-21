@@ -23,6 +23,8 @@ export interface NativeAccount {
 export interface NativeAccountsState {
   /** Safe explanation when the live login is absent or unreadable; saved profiles remain usable. */
   authNote?: string;
+  /** Grok only. A saved login was renewed from the matching live CLI sign-in. */
+  loginRefresh?: { id: string; accountName: string };
   available: boolean;
   accounts: NativeAccount[];
   defaultAccount?: NativeAccount | null;

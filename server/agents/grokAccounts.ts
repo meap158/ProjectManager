@@ -92,6 +92,7 @@ export function parseGrokAuth(raw: string) {
       const refreshToken = (e as Record<string, unknown>).refresh_token;
       return {
         id,
+        identity: principal && Object.keys(input).length === 1 ? [origin, principal, team] : null,
         email,
         token: e.key,
         expiry,
@@ -147,6 +148,8 @@ export class GrokAccounts {
   private readonly authFile: string;
   private busy = false;
   private lastRefresh = 0;
+  private signedOut = false;
+  private loginRefresh?: NonNullable<NativeAccountsState['loginRefresh']>;
   private quota = new Map<string, { fingerprint: string; account: NativeAccount }>();
   constructor(
     dataDir: string,
@@ -294,18 +297,50 @@ export class GrokAccounts {
    * and left the saved account unusable.
    */
   private syncActive(current: ReturnType<typeof parseGrokAuth> | null) {
-    if (!current || this.busy || !this.rows().some((row) => row.id === current.id)) return;
+    const identity = current?.identity;
+    if (!current || !identity) return;
+    const row = this.rows().find((account) => account.id === current.id);
+    if (!row) return;
+    if (current.expiry !== null && !(Date.parse(current.expiry) > Date.now())) return;
     try {
-      if (this.decrypt(current.id) === current.raw) return;
-    } catch {
-      // An unreadable saved copy is replaced by the live login below.
-    }
-    try {
-      this.snapshot(current.raw);
+      const saved = parseGrokAuth(this.decrypt(current.id));
+      if (
+        saved.raw === current.raw ||
+        !saved.identity ||
+        saved.identity.some((part, index) => part !== identity[index])
+      )
+        return;
+      // A known older live token must not roll back a newer saved one.
+      if (saved.expiry && current.expiry && Date.parse(current.expiry) < Date.parse(saved.expiry))
+        return;
+      if (this.current()?.fingerprint !== current.fingerprint) return;
+      this.writeEncrypted(path.join(this.root, current.id + '.enc'), current.raw);
+      if (this.signedOut || (saved.expiry !== null && Date.parse(saved.expiry) <= Date.now())) {
+        this.loginRefresh = { id: randomBytes(12).toString('hex'), accountName: row.name };
+      }
     } catch (error) {
       console.error('[grok-accounts] keeping the saved login current:', (error as Error).message);
     }
   }
+  private recordLiveLogin(current: ReturnType<typeof parseGrokAuth> | null) {
+    if (this.busy) return;
+    if (current) this.syncActive(current);
+    this.signedOut = current === null;
+  }
+
+  /** Observe external CLI sign-ins even when the settings panel is closed. */
+  observeLogin(): void {
+    if (this.busy) return;
+    let current: ReturnType<typeof parseGrokAuth> | null;
+    try {
+      current = this.current();
+    } catch {
+      // A partial or unreadable auth file is neither a sign-out nor a new login.
+      return;
+    }
+    this.recordLiveLogin(current);
+  }
+
   state(refreshStale = false): NativeAccountsState {
     let current: ReturnType<typeof parseGrokAuth> | null = null;
     let authNote: string | undefined;
@@ -315,7 +350,7 @@ export class GrokAccounts {
       authNote =
         'The live Grok login cannot be read. Saved profiles are still listed; restore the live login before switching.';
     }
-    this.syncActive(current);
+    if (!authNote) this.recordLiveLogin(current);
     const rows = this.rows();
     const accounts = rows.map((row) => {
       try {
@@ -345,7 +380,13 @@ export class GrokAccounts {
     if (!current && !authNote && rows.length)
       authNote =
         'Grok is signed out of its live login. Saved profiles have not been deleted. An expired saved login may require browser authorization again.';
-    return { available: true, accounts, defaultAccount, ...(authNote ? { authNote } : {}) };
+    return {
+      available: true,
+      accounts,
+      defaultAccount,
+      ...(authNote ? { authNote } : {}),
+      ...(this.loginRefresh ? { loginRefresh: this.loginRefresh } : {}),
+    };
   }
   private async exclusive(fn: () => NativeAccountsState | Promise<NativeAccountsState>) {
     if (this.busy) throw new GrokAccountError('A Grok account operation is already running.');
@@ -413,7 +454,7 @@ export class GrokAccounts {
       if (current?.id === id) return this.state();
       // Re-capture the CLI's refreshed token before replacing it. No logout/revocation.
       if (current) {
-        this.snapshot(current.raw);
+        this.syncActive(current);
         this.writeEncrypted(path.join(this.root, 'previous.enc'), current.raw);
       }
       // A concurrent external grok login must never be overwritten silently.
