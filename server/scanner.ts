@@ -5,15 +5,13 @@ import { existsSync } from 'node:fs';
 import { CARD_KEY_PREFIX, type CardMove, type ScanState } from '../shared/types.js';
 import { issueReferenceEvents } from './analysis/issueRefs.js';
 import { commitEvents, computeMoves, type RefEvent } from './analysis/cardRefs.js';
-import { scanCode } from './analysis/codeScan.js';
-import { scanDisk } from './analysis/diskScan.js';
+import { scanProject } from './analysis/scanRunner.js';
 import {
   branchesFingerprint,
   commitMessagesSince,
   defaultBranch,
   localBranches,
   originUrl,
-  scanGit,
 } from './analysis/git.js';
 import { ghAccountSettingKey } from './ghAccount.js';
 import { pullRequestEvents } from './pullRequests.js';
@@ -101,11 +99,9 @@ export class Scanner {
     const project = getProjectRow(this.db, projectId);
     if (!project) return [];
 
-    const [code, disk, git] = await Promise.all([
-      scanCode(project.path),
-      scanDisk(project.path),
-      scanGit(project.path),
-    ]);
+    // In a child process: the scan's CPU must not block the loop that serves keystrokes and
+    // terminal streams (scanRunner.ts falls back in-process when the child cannot run).
+    const { code, disk, git } = await scanProject(project.path);
 
     // Card references (shared with the commit watcher, so cards follow commits without a scan).
     if (!getProjectRow(this.db, projectId)) return [];
