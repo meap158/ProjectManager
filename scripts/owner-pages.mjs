@@ -481,7 +481,8 @@ const STATUS_WORDS = [
 ];
 const standardStatus = (value) => {
   const text = String(value ?? '');
-  for (const [pattern, word] of STATUS_WORDS) if (pattern.test(text)) return text.replace(pattern, word);
+  for (const [pattern, word] of STATUS_WORDS)
+    if (pattern.test(text)) return text.replace(pattern, word);
   return text;
 };
 
