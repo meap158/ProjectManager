@@ -700,6 +700,40 @@ it('sends mobile shortcut sequences and expands extra desktop keys', () => {
   expect(onInput.mock.calls.slice(-2).map((call) => call[0])).toEqual(['\x03', '\x1b[24~']);
 });
 
+it('keeps the phone keyboard up when arrow keys are tapped (PM-1099)', async () => {
+  const onInput = vi.fn();
+  const hadMatchMedia = 'matchMedia' in window;
+  const previousMatchMedia = (window as unknown as { matchMedia?: unknown }).matchMedia;
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  try {
+    render(<TerminalView fetchOutput={noFetch} streamUrl={() => '/s'} onInput={onInput} />);
+    await waitFor(() => expect(terms.at(-1)?.element).toBeDefined());
+    const term = terms.at(-1)!;
+    const field = term.element!.querySelector('textarea')!;
+    field.blur();
+    fireEvent.click(screen.getByRole('button', { name: 'Arrow up' }));
+    expect(onInput).toHaveBeenCalledWith('\x1b[A');
+    // The tap refocuses the terminal's own field instead of leaving focus on the button,
+    // which is what closed the on-screen keyboard.
+    expect(document.activeElement).toBe(field);
+  } finally {
+    // Only our own stub: the file's beforeAll stubs (EventSource, ResizeObserver) must stay.
+    if (hadMatchMedia) vi.stubGlobal('matchMedia', previousMatchMedia);
+    else delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+  }
+});
+
+it('does not steal focus on desktop key taps', async () => {
+  const onInput = vi.fn();
+  render(<TerminalView fetchOutput={noFetch} streamUrl={() => '/s'} onInput={onInput} />);
+  await waitFor(() => expect(terms.at(-1)?.element).toBeDefined());
+  const field = terms.at(-1)!.element!.querySelector('textarea')!;
+  field.blur();
+  fireEvent.click(screen.getByRole('button', { name: 'Arrow down' }));
+  expect(onInput).toHaveBeenCalledWith('\x1b[B');
+  expect(document.activeElement).not.toBe(field);
+});
+
 it('keeps downward touch movement continuous when xterm rounds its viewport', async () => {
   const { container } = render(
     <TerminalView

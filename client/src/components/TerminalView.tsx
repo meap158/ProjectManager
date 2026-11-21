@@ -249,6 +249,9 @@ export function TerminalView({
         ? data.replace('\x1b[', '\x1bO')
         : data,
     );
+    // Phones: the tap would otherwise move focus to the button and close the on-screen keyboard
+    // (PM-1099). Refocusing the terminal's own field inside the tap keeps it up for the next key.
+    if (window.matchMedia?.('(pointer: coarse)').matches) live.current?.term.focus();
   };
   const ctl = useRef<{
     timer?: ReturnType<typeof setTimeout>;
