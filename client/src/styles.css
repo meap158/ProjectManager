@@ -6392,6 +6392,11 @@ body.is-reordering-rows {
   .workspace-list .work-filters.is-searching .work-filter-extras .work-search {
     grid-column: 1;
   }
+  /* Clear shares the Kind dropdown's row instead of taking one of its own (PM-1099). */
+  .workspace-list .work-filters.is-expanded .work-filter-extras > .link-button {
+    justify-self: end;
+    align-self: center;
+  }
 }
 
 /* The search also stays behind its button on roomier touch layouts (phones in landscape or
@@ -6467,8 +6472,8 @@ body.is-reordering-rows {
     padding: 6px 10px;
   }
   .workspace-list .work-filter-extras > .link-button {
-    grid-column: 1 / -1;
     justify-self: end;
+    align-self: center;
     min-height: 44px;
     padding: 4px 8px;
   }
