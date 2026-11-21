@@ -177,7 +177,9 @@ anything.
 
 ## Gotchas
 
-- PM-1075: Codex resume takes permission flags on the resume subcommand. Claude carries a
+- PM-1075: Codex resume takes permission flags on the resume subcommand. When supported, Codex
+  resumes with a dedicated app server for explicit permissions so the shared daemon cannot
+  reattach its old thread state. Claude carries a
   session mode only under auto or CLI default. OpenCode merges the selected level's rules
   into its existing configuration.
 

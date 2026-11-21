@@ -11,6 +11,24 @@ import {
 import { buildDispatchArgv, getProvider } from './providers.js';
 
 describe('agent permissions', () => {
+  it('isolates a managed Codex resume when supported by the CLI', () => {
+    const resume = ['codex', 'resume', 'pinned-id'];
+    expect(withPermissions('codex', 'full', resume, {}, null, true).command).toEqual([
+      'codex',
+      'resume',
+      '--sandbox',
+      'danger-full-access',
+      '--ask-for-approval',
+      'never',
+      '--no-daemon',
+      'pinned-id',
+    ]);
+    expect(withPermissions('codex', 'cli', resume, {}, null, true).command).toEqual(resume);
+    expect(withPermissions('codex', 'read', resume, {}, null, false).command).not.toContain(
+      '--no-daemon',
+    );
+  });
+
   it('maps each level onto the CLI’s own flags, after the binary', () => {
     expect(withPermissions('claude', 'read', ['claude', '--resume', 'x'], {}).command).toEqual([
       'claude',

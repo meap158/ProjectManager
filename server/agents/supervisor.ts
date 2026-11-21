@@ -108,6 +108,7 @@ import {
   claudeModeOnScreen,
   effectiveLevel,
   claudeOffersAuto,
+  codexOffersNoDaemon,
   forgetMode,
   getPermissions,
   persistModes,
@@ -2883,8 +2884,15 @@ export class AgentSupervisor {
         isRelaunch && row.provider_id === 'claude'
           ? (claudeModeOnScreen(this.sessionScreen(row.id, 4000) ?? '') ?? rememberedMode(row.id))
           : null;
-      // Claude's auto mode needs a Claude Code that has it (PM-326): older ones get accept edits.
+      // Codex's shared app server can retain the previous process's thread state.
+      const binary = connection.command[0];
+      const dedicatedCodex =
+        row.provider_id === 'codex' &&
+        connection.command.includes('resume') &&
+        !!binary &&
+        (await codexOffersNoDaemon(binary));
       let level = effectiveLevel(getPermissions(this.db), row.provider_id);
+      // Claude's auto mode needs a Claude Code that has it (PM-326): older ones get accept edits.
       let autoMissing = false;
       if (
         level === 'auto' &&
@@ -2902,6 +2910,7 @@ export class AgentSupervisor {
         connection.command,
         connection.env,
         carried,
+        dedicatedCodex,
       );
       connection.command = permitted.command;
       connection.env = permitted.env;

@@ -115,6 +115,30 @@ export function helpOffersAuto(help: string): boolean {
 }
 
 const autoSupport = new Map<string, Promise<boolean | null>>();
+const codexNoDaemonSupport = new Map<string, Promise<boolean>>();
+
+/** Older Codex releases lack this flag. Probe the resolved executable without starting a session. */
+export function codexOffersNoDaemon(binary: string): Promise<boolean> {
+  let known = codexNoDaemonSupport.get(binary);
+  if (!known) {
+    known = (async () => {
+      const argv = await resolveArgv([binary]).catch(() => null);
+      const executable = argv?.[0];
+      if (!argv || !executable) return false;
+      return new Promise<boolean>((resolve) =>
+        execFile(
+          executable,
+          [...argv.slice(1), 'resume', '--help'],
+          { timeout: 15_000, windowsHide: true },
+          (error, stdout) => resolve(!error && /^\s+--no-daemon\b/m.test(String(stdout))),
+        ),
+      );
+    })();
+    codexNoDaemonSupport.set(binary, known);
+  }
+  return known;
+}
+
 /**
  * Whether this Claude Code binary offers auto mode, asked once per binary (`--help`, no request
  * to the API). Null when it could not be asked: the launch then tries auto as configured.
@@ -201,6 +225,7 @@ export function withPermissions(
   command: string[],
   env: Record<string, string>,
   carried?: string | null,
+  codexNoDaemon = false,
 ): { command: string[]; env: Record<string, string> } {
   if (
     providerId === 'claude' &&
@@ -239,7 +264,16 @@ export function withPermissions(
   // including when board config overrides appear before it.
   const resume = providerId === 'codex' ? command.indexOf('resume', 1) : -1;
   const insertAt = resume === -1 ? 1 : resume + 1;
-  return { command: [...command.slice(0, insertAt), ...args, ...command.slice(insertAt)], env };
+  const dedicated = resume !== -1 && codexNoDaemon && !command.includes('--no-daemon');
+  return {
+    command: [
+      ...command.slice(0, insertAt),
+      ...args,
+      ...(dedicated ? ['--no-daemon'] : []),
+      ...command.slice(insertAt),
+    ],
+    env,
+  };
 }
 
 /**
