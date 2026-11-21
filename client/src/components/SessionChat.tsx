@@ -1380,13 +1380,10 @@ export function SessionChat({
                 <span className="chat-pending-note">Queued for session relaunch</span>
               ) : p.delivery === 'sending' ? (
                 <span className="chat-pending-note">Sending…</span>
-              ) : working || asking ? (
-                // The CLI holds messages while it works (or asks something) and sends them after.
-                <span className="chat-pending-note">
-                  {asking ? 'Waiting: answer the CLI first' : 'Queued, sends when the CLI is done'}
-                </span>
               ) : (
-                <span className="chat-pending-note">Sent to CLI; waiting for transcript</span>
+                <span className="chat-pending-note">
+                  {asking ? 'Waiting for the CLI prompt' : 'Waiting for CLI confirmation'}
+                </span>
               )}
             </div>
           ))}

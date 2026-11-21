@@ -211,7 +211,7 @@ describe('SessionChat keys behave as in the terminal (PM-116)', () => {
     await screen.findByText('second message');
     fireEvent.change(box(), { target: { value: 'also do this' } });
     fireEvent.keyDown(screen.getByLabelText('Message to the session'), { key: 'Enter' }); // Return sends, as in the CLI.
-    expect(await screen.findByText(/Queued, sends when the CLI is done/)).toBeDefined();
+    expect(await screen.findByText('Waiting for CLI confirmation')).toBeDefined();
   });
 
   it('keeps the unsent message when switching away, and types it into the terminal', async () => {
@@ -311,7 +311,7 @@ describe('chat delivery reliability', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(6000);
     });
-    expect(screen.getByText('Sent to CLI; waiting for transcript')).toBeDefined();
+    expect(screen.getByText('Waiting for CLI confirmation')).toBeDefined();
     expect(screen.queryByText('Not sent yet')).toBeNull();
     expect(api.sendSessionInput).toHaveBeenCalledTimes(3);
   });

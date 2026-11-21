@@ -12,6 +12,7 @@ The grip also moves with arrow keys and Home restores its starting position.
 Chat transcripts scroll vertically within their pane. Live activity containers and background thought
 rows shrink to the available width; long thought lines truncate locally. Code blocks, tables and the
 quick-key strip retain their own horizontal scrolling without widening the transcript.
+Messages waiting for a CLI transcript entry show a confirmation status below the bubble.
 Phone project CLI headers reserve explicit slots for Chat/CLI, Session actions, fullscreen and Close.
 Long titles shrink into their own slot; usage and restart notices occupy a separate metadata row.
 

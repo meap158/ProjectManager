@@ -123,6 +123,7 @@ import { HostClient } from './host/client.js';
 import type { HostSessionInfo } from './host/protocol.js';
 import { fetchScript, recipeFor } from './install.js';
 import { processEnv, ptyAvailable, spawnPipe, spawnPty, type AgentProc } from './proc.js';
+import { CODEX_PASTE_SETTLE_MS, terminalInput } from './terminalInput.js';
 import { projectGitEnv } from '../gitIdentity.js';
 import {
   buildDispatchArgv,
@@ -243,16 +244,28 @@ class HostedProc implements AgentProc {
   readonly terminal = 'pty' as const;
   private exitListeners: ((code: number | null, signal: string | null) => void)[] = [];
   private exited = false;
+  private readonly pacedInput?: ReturnType<typeof terminalInput>;
 
   constructor(
     private client: HostClient,
     readonly key: string,
     readonly pid: number | undefined,
-  ) {}
+    providerId: string,
+  ) {
+    // Pace Codex on this side of the socket too. A persistent host can outlive a server update.
+    if (providerId === 'codex')
+      this.pacedInput = terminalInput((data) => this.writeToHost(data), CODEX_PASTE_SETTLE_MS);
+  }
+
+  private writeToHost(data: string): void {
+    if (this.exited || !this.client.connected) return;
+    this.client.request({ op: 'write', key: this.key, data }).catch(() => undefined);
+  }
 
   write(data: string): boolean {
     if (this.exited || !this.client.connected) return false;
-    this.client.request({ op: 'write', key: this.key, data }).catch(() => undefined);
+    if (this.pacedInput) return this.pacedInput.write(data);
+    this.writeToHost(data);
     return true;
   }
 
@@ -275,6 +288,7 @@ class HostedProc implements AgentProc {
   deliverExit(code: number | null, signal: string | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.pacedInput?.close();
     for (const listener of this.exitListeners) listener(code, signal);
   }
 }
@@ -1073,7 +1087,7 @@ export class AgentSupervisor {
     const key = this.logPathFor('session', row.id);
     const hk = hostKey(row);
     log.resync(info.logBytes);
-    const proc = new HostedProc(client, hk, info.pid ?? undefined);
+    const proc = new HostedProc(client, hk, info.pid ?? undefined, row.provider_id);
     const live: LiveProc = { proc, log, stoppedByUser: false, kind: 'session', id: row.id };
     this.live.set(key, live);
     this.hosted.set(hk, { proc, log });
@@ -2963,7 +2977,10 @@ export class AgentSupervisor {
         const options = { cwd: row.cwd, env: processEnv(connection.env) };
         proc =
           row.terminal === 'pty' && ptyAvailable()
-            ? spawnPty(resolved, options)
+            ? spawnPty(resolved, {
+                ...options,
+                pasteSettleMs: row.provider_id === 'codex' ? CODEX_PASTE_SETTLE_MS : undefined,
+              })
             : spawnPipe(resolved, { ...options, stdin: true });
       } catch (e) {
         this.markSessionDead(row.id, `spawn failed: ${(e as Error).message}`);

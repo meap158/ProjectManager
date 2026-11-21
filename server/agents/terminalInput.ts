@@ -1,5 +1,7 @@
 /** Let interactive CLIs finish handling a bracketed paste before submitting it. */
-export function terminalInput(write: (data: string) => void) {
+export const CODEX_PASTE_SETTLE_MS = 1500;
+
+export function terminalInput(write: (data: string) => void, settleMs = 500) {
   const pending: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -15,7 +17,7 @@ export function terminalInput(write: (data: string) => void) {
         timer = setTimeout(() => {
           timer = undefined;
           flush();
-        }, 500);
+        }, settleMs);
       } else {
         write(data);
       }

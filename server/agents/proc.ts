@@ -25,6 +25,7 @@ export interface SpawnOptions {
   env: Record<string, string>;
   cols?: number;
   rows?: number;
+  pasteSettleMs?: number;
 }
 
 type NodePty = typeof import('node-pty');
@@ -59,7 +60,7 @@ export function spawnPty(argv: string[], options: SpawnOptions): AgentProc {
     env: options.env,
   });
   let exited = false;
-  const input = terminalInput((data) => proc.write(data));
+  const input = terminalInput((data) => proc.write(data), options.pasteSettleMs);
   proc.onExit(() => {
     exited = true;
     input.close();
