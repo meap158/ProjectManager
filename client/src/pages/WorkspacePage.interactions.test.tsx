@@ -31,6 +31,7 @@ vi.mock('../api', () => ({
     deleteSession: vi.fn(async () => ({ ok: true })),
     updateCard: vi.fn(),
     attachCardToSession: vi.fn(),
+    removeSessionCard: vi.fn(),
   },
 }));
 
@@ -258,11 +259,12 @@ describe('card link in a pane', () => {
     vi.mocked(api.getWorkspace).mockResolvedValue({ preset: '1', panes: [1], maximized: null });
     const linked = { ...session(1, 'Alpha'), cardId: 7, cardKey: 'PM-7' } as AgentSession;
     vi.mocked(api.listAllSessions).mockResolvedValue([linked]);
-    vi.mocked(api.attachCardToSession).mockResolvedValue({
-      session: { ...linked, cardId: null, cardKey: null } as AgentSession,
-      queued: false,
-      sent: false,
-    });
+    vi.mocked(api.removeSessionCard).mockResolvedValue({
+      ...linked,
+      cardId: null,
+      cardKey: null,
+      cards: [],
+    } as AgentSession);
     render(
       <MemoryRouter>
         <WorkspacePage />
@@ -270,8 +272,37 @@ describe('card link in a pane', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Unlink PM-7' }));
     await waitFor(() => expect(screen.queryByText('PM-7')).toBeNull());
-    expect(api.attachCardToSession).toHaveBeenCalledWith(1, null);
+    expect(api.removeSessionCard).toHaveBeenCalledWith(1, 7);
     expect(api.stopSession).not.toHaveBeenCalled();
+  });
+
+  it('shows every owned card, focus first, with its own unlink (PM-1088)', async () => {
+    vi.mocked(api.getWorkspace).mockResolvedValue({ preset: '1', panes: [1], maximized: null });
+    const queued = {
+      ...session(1, 'Alpha'),
+      cardId: 9,
+      cardKey: 'PM-9',
+      cards: [
+        { id: 9, key: 'PM-9', title: 'Focus task', status: 'in_progress' },
+        { id: 4, key: 'PM-4', title: 'Queued task', status: 'todo' },
+      ],
+    } as AgentSession;
+    vi.mocked(api.listAllSessions).mockResolvedValue([queued]);
+    vi.mocked(api.removeSessionCard).mockResolvedValue({
+      ...queued,
+      cardId: 4,
+      cardKey: 'PM-4',
+      cards: [{ id: 4, key: 'PM-4', title: 'Queued task', status: 'todo' }],
+    } as AgentSession);
+    render(
+      <MemoryRouter>
+        <WorkspacePage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTitle('Current card: PM-9: Focus task')).toBeTruthy();
+    expect(screen.getByTitle("In this session's queue: PM-4: Queued task")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink PM-9' }));
+    await waitFor(() => expect(api.removeSessionCard).toHaveBeenCalledWith(1, 9));
   });
 });
 

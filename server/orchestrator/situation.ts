@@ -114,8 +114,9 @@ export function buildSituation(input: SituationInput, includeWork = true): Orche
     workersByCard.set(cardId, workers);
   };
   for (const s of liveSessions) {
-    if (s.cardId != null)
-      addWorker(s.cardId, {
+    // A live session shows as a worker on every card it owns (PM-1088), not only its focus.
+    for (const card of s.cards ?? (s.cardId != null ? [{ id: s.cardId }] : []))
+      addWorker(card.id, {
         kind: 'session',
         id: s.id,
         name: s.name,

@@ -2,7 +2,7 @@
 // unwrapped, PTY sessions, live streaming, and recording what a run changed.
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -510,6 +510,153 @@ describe('attaching a card to an existing session', () => {
     expect(
       (await call('POST', `/agent-sessions/${s.id}/card`, { cardId: foreign.id })).status,
     ).toBe(404);
+    await call('DELETE', `/agent-sessions/${s.id}`);
+  }, 30_000);
+
+  it('owns several cards at once: focus follows the newest, the task is never typed in twice', async () => {
+    const s = (await (
+      await call('POST', `/projects/${projectId}/agent-sessions`, {
+        providerId: 'codex',
+        command: [NODE, '-e', 'process.stdin.on("data",d=>process.stdout.write("IN:"+d))'],
+        terminal: 'pipe',
+      })
+    ).json()) as AgentSession;
+    const one = (await (
+      await call('POST', `/projects/${projectId}/cards`, { title: 'First' })
+    ).json()) as { id: number; key: string };
+    const two = (await (
+      await call('POST', `/projects/${projectId}/cards`, { title: 'Second' })
+    ).json()) as { id: number; key: string };
+
+    const first = (await (
+      await call('POST', `/agent-sessions/${s.id}/card`, {
+        cardId: one.id,
+        send: true,
+        prompt: 'PROMPT-ONE',
+      })
+    ).json()) as { sent: boolean };
+    // codex is an AI CLI here, so the task text was pasted once.
+    expect(first.sent).toBe(true);
+    await waitFor(
+      async () => (await output(s.id)).includes('PROMPT-ONE'),
+      (v) => v,
+      'first paste',
+    );
+
+    const again = (await (
+      await call('POST', `/agent-sessions/${s.id}/card`, {
+        cardId: one.id,
+        send: true,
+        prompt: 'PROMPT-ONE',
+      })
+    ).json()) as { sent: boolean };
+    // Already owned: the card is re-focused without typing the task in again (no duplicate prompts).
+    expect(again.sent).toBe(false);
+
+    const second = (await (
+      await call('POST', `/agent-sessions/${s.id}/card`, {
+        cardId: two.id,
+        send: true,
+        prompt: 'PROMPT-TWO',
+      })
+    ).json()) as { sent: boolean };
+    expect(second.sent).toBe(true);
+    await waitFor(
+      async () => (await output(s.id)).includes('PROMPT-TWO'),
+      (v) => v,
+      'second paste',
+    );
+
+    const session = (await (await call('GET', '/agent-sessions')).json()) as AgentSession[];
+    const mine = session.find((x) => x.id === s.id)!;
+    expect(mine.cardId).toBe(two.id);
+    expect(mine.cards?.map((c) => c.id)).toEqual([two.id, one.id]);
+
+    // The board's live badge shows the session on every card it owns.
+    const summary = (await (
+      await call('GET', `/projects/${projectId}/agent-runs/summary`)
+    ).json()) as CardRunSummary[];
+    expect(summary.find((x) => x.cardId === one.id)?.liveSessionId).toBe(s.id);
+    expect(summary.find((x) => x.cardId === two.id)?.liveSessionId).toBe(s.id);
+
+    // One paste per card, ever: re-focusing the first card types nothing.
+    await call('POST', `/agent-sessions/${s.id}/card`, {
+      cardId: one.id,
+      send: true,
+      prompt: 'PROMPT-ONE',
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await output(s.id)).match(/PROMPT-ONE/g)).toHaveLength(1);
+
+    // Detaching removes the focused card from the queue entirely; the queued one stays owned.
+    await call('POST', `/agent-sessions/${s.id}/card`, { cardId: null });
+    const detached = (await (await call('GET', '/agent-sessions')).json()) as AgentSession[];
+    const afterDetach = detached.find((x) => x.id === s.id)!;
+    expect(afterDetach.cardId).toBeNull();
+    expect(afterDetach.cards?.map((c) => c.id)).toEqual([two.id]);
+    await call('DELETE', `/agent-sessions/${s.id}`);
+  }, 30_000);
+
+  it('passes focus to the next open card when the focus card closes; done cards leave the queue', async () => {
+    const s = (await (
+      await call('POST', `/projects/${projectId}/agent-sessions`, {
+        providerId: 'custom',
+        command: [NODE, '-e', 'setInterval(()=>{},1000)'],
+        terminal: 'pipe',
+        supervise: false,
+      })
+    ).json()) as AgentSession;
+    const one = (await (
+      await call('POST', `/projects/${projectId}/cards`, { title: 'Queue one' })
+    ).json()) as { id: number };
+    const two = (await (
+      await call('POST', `/projects/${projectId}/cards`, { title: 'Queue two' })
+    ).json()) as { id: number };
+    await call('POST', `/agent-sessions/${s.id}/card`, { cardId: one.id });
+    await call('POST', `/agent-sessions/${s.id}/card`, { cardId: two.id });
+
+    const byId = async () =>
+      ((await (await call('GET', '/agent-sessions')).json()) as AgentSession[]).find(
+        (x) => x.id === s.id,
+      )!;
+    expect((await byId()).cardId).toBe(two.id);
+
+    // The focus card went to Review: focus passes to the queued card; Review stays owned.
+    await call('PATCH', `/cards/${two.id}`, { status: 'review' });
+    const advanced = await byId();
+    expect(advanced.cardId).toBe(one.id);
+    expect(advanced.cards?.map((c) => c.id)).toEqual([one.id, two.id]);
+
+    // The new focus card is done: it leaves the queue, and focus clears (only Review remains).
+    await call('PATCH', `/cards/${one.id}`, { status: 'done' });
+    const cleared = await byId();
+    expect(cleared.cardId).toBeNull();
+    expect(cleared.cards?.map((c) => c.id)).toEqual([two.id]);
+
+    // Give the session a fresh open card, then take the focused one out by hand.
+    const three = (await (
+      await call('POST', `/projects/${projectId}/cards`, { title: 'Queue three' })
+    ).json()) as { id: number };
+    await call('POST', `/agent-sessions/${s.id}/card`, { cardId: three.id });
+    expect((await byId()).cardId).toBe(three.id);
+    const removed = (await (
+      await call('DELETE', `/agent-sessions/${s.id}/cards/${three.id}`)
+    ).json()) as AgentSession;
+    // Removing the focus card leaves only a Review card, so focus clears with the queue kept.
+    expect(removed.cardId).toBeNull();
+    // A card from another project is refused, and one the session does not own is a 404.
+    const otherFolder = path.join(tmp, 'other-queue');
+    mkdirSync(otherFolder);
+    const foreign = (await (await call('POST', '/projects', { path: otherFolder })).json()) as {
+      id: number;
+    };
+    const elsewhere = (await (
+      await call('POST', `/projects/${foreign.id}/cards`, { title: 'Not here' })
+    ).json()) as { id: number };
+    expect((await call('DELETE', `/agent-sessions/${s.id}/cards/${elsewhere.id}`)).status).toBe(
+      404,
+    );
+    expect((await call('DELETE', `/agent-sessions/${s.id}/cards/999_999`)).status).toBe(404);
     await call('DELETE', `/agent-sessions/${s.id}`);
   }, 30_000);
 });

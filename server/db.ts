@@ -240,6 +240,17 @@ export const MIGRATIONS: string[] = [
   // The CLI permission mode a run used when it differs from its autonomy's own flag (PM-419):
   // 'auto' for a Claude run in auto mode, the Settings level orchestrator runs follow.
   `ALTER TABLE agent_runs ADD COLUMN permission_mode TEXT;`,
+  // A session can own several cards at once (PM-1088): the join table holds the owned set (the
+  // session's work queue). agent_sessions.card_id stays the focus card and is always a member.
+  `CREATE TABLE agent_session_cards (
+    session_id INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, card_id)
+  );
+  CREATE INDEX agent_session_cards_by_card ON agent_session_cards(card_id);
+  INSERT OR IGNORE INTO agent_session_cards (session_id, card_id, added_at)
+    SELECT id, card_id, started_at FROM agent_sessions WHERE card_id IS NOT NULL;`,
 ];
 
 export function openDb(dataDir: string): Db {

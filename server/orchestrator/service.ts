@@ -278,7 +278,14 @@ export class OrchestratorService {
     return pendingDatabasePage(
       this.db,
       projectIds,
-      sessions.flatMap((session) => (session.cardId == null ? [] : [session.cardId])),
+      // A session occupies every card it owns (PM-1088), not only its focus.
+      sessions.flatMap((session) =>
+        session.cards
+          ? session.cards.map((c) => c.id)
+          : session.cardId == null
+            ? []
+            : [session.cardId],
+      ),
       new Map(projects.map((project) => [project.id, project.name])),
       prefix,
       offset,

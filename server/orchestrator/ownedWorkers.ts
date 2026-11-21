@@ -1,5 +1,6 @@
 import type { Db } from '../db.js';
 import type { AgentSession } from '../../shared/types.js';
+import { sessionOwnsCard } from '../../shared/sessionCards.js';
 import { getCard, getSetting, setSetting } from '../store.js';
 
 /**
@@ -79,11 +80,13 @@ export function ownedSessionIds(
   );
   const owned = new Set<number>();
   for (const session of sessions) {
-    if (session.cardId == null || session.orchestratorId) continue;
-    if (records.get(session.id) === session.cardId) {
-      // A done card releases its session (PM-496): finished work must not hold a worker
-      // slot forever. A missing card row stays owned (conservative: never drop on read failure).
-      if (getCard(db, session.cardId)?.status !== 'done') owned.add(session.id);
+    if (session.orchestratorId) continue;
+    const recordCard = records.get(session.id);
+    if (recordCard !== undefined && sessionOwnsCard(session, recordCard)) {
+      // A done card releases its session (PM-496): finished work must not hold a worker slot
+      // forever. Done cards leave the queue (PM-1088); a still-queued record card is open unless
+      // the board was edited behind the sync, so the card's own status is the final guard.
+      if (getCard(db, recordCard)?.status !== 'done') owned.add(session.id);
       continue;
     }
     const enrollment = getSetting<Enrollment>(db, enrollmentKey(session.id));

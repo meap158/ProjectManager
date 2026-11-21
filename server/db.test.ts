@@ -35,6 +35,34 @@ describe('openDb', () => {
       expect.arrayContaining(['resume_json', 'terminal', 'card_id']),
     );
     expect(columns(db, 'settings')).toEqual(['key', 'value']);
+    expect(columns(db, 'agent_session_cards')).toEqual(
+      expect.arrayContaining(['session_id', 'card_id', 'added_at']),
+    );
+    db.close();
+  });
+
+  it('backfills the session card queue from the legacy card_id link (PM-1088)', () => {
+    const queueDir = mkdtempSync(path.join(dir, 'legacy-queue-'));
+    const db = openDb(queueDir);
+    // Reproduce a database from before the queue table: a session linked to a card.
+    db.exec(`DROP TABLE agent_session_cards;
+      INSERT INTO projects (id, name, path, created_at) VALUES (1, 'One', '/one', '2020-01-01T00:00:00Z');
+      INSERT INTO cards (id, project_id, title, description, status, position, created_at, updated_at)
+        VALUES (7, NULL, 'Queued', '', 'todo', 1, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+      INSERT INTO agent_sessions
+        (id, project_id, name, command_json, cwd, created_at, started_at, log_path, card_id)
+        VALUES (1, 1, 'Legacy', '[]', '/one', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', '/one.log', 7);
+      PRAGMA user_version = ${MIGRATIONS.length - 1};`);
+    db.close();
+
+    const reopened = openDb(queueDir);
+    const owned = reopened
+      .prepare(`SELECT session_id, card_id FROM agent_session_cards WHERE card_id = 7`)
+      .all() as { session_id: number; card_id: number }[];
+    expect(owned).toHaveLength(1);
+    expect(owned[0]!.card_id).toBe(7);
+    reopened.close();
+    rmSync(queueDir, { recursive: true, force: true });
   });
 
   it('repairs databases created by an earlier version of a shipped migration', () => {

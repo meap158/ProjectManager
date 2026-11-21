@@ -146,6 +146,91 @@ function ensureAntigravityMcpConfig(dataDir: string, args: string[]): string {
   return mcpDir;
 }
 
+/**
+ * The orchestrator chat folder (`data/orchestrators/<id>`), and nothing above or beside it.
+ * Grok's project MCP config has to live in the session's working directory. That folder is ours.
+ * A project checkout is not.
+ */
+function isOrchestratorChatDir(dataDir: string, cwd: string): boolean {
+  const root = path.resolve(dataDir, 'orchestrators');
+  const rel = path.relative(root, path.resolve(cwd));
+  return (
+    rel.length > 0 &&
+    rel !== '.' &&
+    rel !== '..' &&
+    !path.isAbsolute(rel) &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !rel.includes(path.sep)
+  );
+}
+
+/** Grok reads `[mcp_servers]` from `<cwd>/.grok/config.toml`. The token stays in the environment. */
+function ensureGrokMcpConfig(chatDir: string, args: string[]): void {
+  const configDir = path.join(chatDir, '.grok');
+  const configPath = path.join(configDir, 'config.toml');
+  const quote = (value: string) => JSON.stringify(value);
+  const desired = [
+    '# ProjectManager board tools for this orchestrator chat.',
+    '[mcp_servers.projectmanager]',
+    `command = ${quote(process.execPath)}`,
+    `args = [${args.map(quote).join(', ')}]`,
+    'env = { PM_BOARD_TOKEN = "${PM_BOARD_TOKEN}" }',
+    'enabled = true',
+    '',
+  ].join('\n');
+  let current: string | null = null;
+  try {
+    current = readFileSync(configPath, 'utf8');
+  } catch {
+    /* First launch or removed config. */
+  }
+  if (current === desired) return;
+  mkdirSync(configDir, { recursive: true });
+  const tmpPath = path.join(
+    configDir,
+    `.config.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
+  );
+  try {
+    writeFileSync(tmpPath, desired, 'utf8');
+    renameSync(tmpPath, configPath);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      /* Best-effort cleanup of temp file. */
+    }
+    throw err;
+  }
+}
+
+/**
+ * Grok has no per-launch MCP flag. Its chat folder (already inside a git checkout) supplies
+ * `.grok/config.toml`, and `--trust` lets that server start without a folder-trust question.
+ * Any other working directory, including a tracked project, is left unchanged.
+ */
+function grokBoardConnection(
+  db: Db,
+  dataDir: string,
+  owner: Owner,
+  command: string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): { command: string[]; env: Record<string, string> } {
+  if (command[0] !== 'grok' || !cwd || !isOrchestratorChatDir(dataDir, cwd))
+    return { command, env };
+  const secretKey = `board-mcp-owner:${owner.kind}:${owner.id}:${owner.logPath}`;
+  let token = getSetting<string>(db, secretKey);
+  if (!token) {
+    token = issueBoardGrant(db, owner);
+    setSetting(db, secretKey, token);
+  }
+  ensureGrokMcpConfig(path.resolve(cwd), [siblingScript('board-mcp.mjs'), dataDir]);
+  return {
+    command: command.includes('--trust') ? command : [command[0]!, '--trust', ...command.slice(1)],
+    env: { ...env, PM_BOARD_TOKEN: token },
+  };
+}
+
 /** Inject per-process stdio configuration, without changing a project's/global CLI config. */
 export function boardConnection(
   db: Db,
@@ -154,7 +239,9 @@ export function boardConnection(
   providerId: string,
   command: string[],
   env: Record<string, string>,
+  cwd?: string,
 ): { command: string[]; env: Record<string, string> } {
+  if (providerId === 'grok') return grokBoardConnection(db, dataDir, owner, command, env, cwd);
   if (
     !['claude', 'codex', 'opencode', 'antigravity'].includes(providerId) ||
     (command[0] !== providerId && (providerId !== 'antigravity' || command[0] !== 'agy'))
@@ -466,6 +553,11 @@ export function registerBoardMcp(
             status: input.status,
           });
           db.prepare(`UPDATE ${table} SET card_id = ? WHERE id = ?`).run(created.id, owner.id);
+          // A session's focus card is always a member of its owned set (PM-1088).
+          if (owner.kind === 'session')
+            db.prepare(
+              `INSERT OR IGNORE INTO agent_session_cards (session_id, card_id, added_at) VALUES (?, ?, ?)`,
+            ).run(owner.id, created.id, new Date().toISOString());
           db.prepare(
             'INSERT INTO board_agent_audit (card_id, owner_kind, owner_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)',
           ).run(

@@ -88,7 +88,9 @@ import {
 } from './workerMessages.js';
 import type { OrchestratorService } from './service.js';
 import { type SopStore, checkProject, sopCardText, sopInfo, sopReport } from '../sops.js';
+import { ORCHESTRATOR_CHAT_PROVIDERS } from '../../shared/orchestrator.js';
 import { sessionLabel } from '../../shared/sessionLabel.js';
+import { sessionOwnsCard } from '../../shared/sessionCards.js';
 import { ownerDrafting } from '../agents/drafting.js';
 import { DRAFT_REFUSAL } from '../../shared/drafting.js';
 
@@ -99,7 +101,7 @@ import { DRAFT_REFUSAL } from '../../shared/drafting.js';
 // a project folder as its working directory, and its rules say changes go through workers.
 
 /** CLIs that can load our MCP board tools (server/boardMcp.ts boardConnection). */
-const CHAT_PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity'];
+const CHAT_PROVIDERS: readonly string[] = ORCHESTRATOR_CHAT_PROVIDERS;
 const NOTE_LIMIT = 20_000;
 const LIST_LIMIT = 200;
 
@@ -456,7 +458,7 @@ export const ORCHESTRATOR_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      'The CLI sessions in your projects: id, label (name with number, the way to refer to it), project, agent, state (idle = waiting for its next instruction, running = working, input = asking the user), linked card and last output. Use it to find an idle session to hand a card to. check_session gives quota, wake/continue eligibility and blockers.',
+      'The CLI sessions in your projects: id, label (name with number, the way to refer to it), project, agent, state (idle = waiting for its next instruction, running = working, input = asking the user), owned cards (current one first), and last output. Use it to find an idle session to hand a card to. check_session gives quota, wake/continue eligibility and blockers.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'integer' } },
@@ -466,7 +468,7 @@ export const ORCHESTRATOR_TOOLS = [
   {
     name: 'assign_card',
     description:
-      "Hand a card to a running CLI session in the card's project, like the card dialog's Send to session: links the card, moves it to In progress and types the task in. Only an idle session with no other live card (one still linked to a card in Review or Done is free, and that link moves); the delivery is not confirmed, so check it with worker_output rather than sending again.",
+      "Hand a card to a running CLI session in the card's project, like the card dialog's Send to session: the card joins the session's queue and becomes its current card, it moves to In progress and the task is typed in (only when the session does not already own it). Only an idle session with no other live card (one whose current card is in Review or Done is free; that card stays in its queue); the delivery is not confirmed, so check it with worker_output rather than sending again.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -998,7 +1000,12 @@ export class OrchestratorChat implements OrchestratorToolHost {
       ? this.supervisor
           .listAllSessions()
           .filter(
-            (s) => s.status === 'running' && !s.orchestratorId && s.cardId && ids.has(s.cardId),
+            (s) =>
+              s.status === 'running' &&
+              !s.orchestratorId &&
+              (s.cards ? s.cards.map((c) => c.id) : s.cardId != null ? [s.cardId] : []).some((id) =>
+                ids.has(id),
+              ),
           )
       : [];
     const runs = ids.size
@@ -1013,7 +1020,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
     for (const id of g.cardIds ?? []) {
       const c = getCard(this.db, id);
       if (!c) continue;
-      const s = sessions.find((x) => x.cardId === c.id);
+      const s = sessions.find((x) => sessionOwnsCard(x, c.id));
       const r = runs.find((x) => x.cardId === c.id);
       const worker = s
         ? {
@@ -1657,6 +1664,8 @@ export class OrchestratorChat implements OrchestratorToolHost {
       status: s.status,
       state: s.tailState,
       card: s.cardKey,
+      // Every card the session owns (PM-1088), focus first; its current task is `card`.
+      cards: s.cards ? s.cards.map((c) => c.key) : s.cardKey ? [s.cardKey] : [],
       lastOutputAt: s.lastOutputAt,
     });
     /**
@@ -1682,8 +1691,12 @@ export class OrchestratorChat implements OrchestratorToolHost {
         );
       if (c.status === 'done') fail(`${c.key} is done; move it back first if it needs more work`);
       const { sessions, runs, all } = ownWorkers();
-      // Any live worker on the card blocks it, whoever started it.
-      if (all.runs.some((r) => r.cardId === c.id) || all.sessions.some((s) => s.cardId === c.id))
+      // Any live worker on the card blocks it, whoever started it; a session counts while the
+      // card is anywhere in its queue (PM-1088), not only as its focus.
+      if (
+        all.runs.some((r) => r.cardId === c.id) ||
+        all.sessions.some((s) => sessionOwnsCard(s, c.id))
+      )
         fail(`${c.key} already has a live worker; check it with get_card / worker_output`);
       // The total limit caps run workers; session starts follow the project's CLI limit (PM-571).
       const live = sessions.length + runs.length;
@@ -1956,7 +1969,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
       const c = card(ref);
       const sessions = this.supervisor
         .listAllSessions()
-        .filter((s) => s.cardId === c.id && s.status === 'running');
+        .filter((s) => sessionOwnsCard(s, c.id) && s.status === 'running');
       const runs = this.supervisor.listRuns(c.projectId, c.id).slice(0, 5);
       const activity = this.db
         .prepare(
@@ -2600,8 +2613,8 @@ export class OrchestratorChat implements OrchestratorToolHost {
           `${sessionLabel(s!)} works in ${projectName(s!.projectId)}, not ${projectName(c.projectId)}; pick a session in the card's project or start one`,
         );
       if (s!.status !== 'running') fail(`${sessionLabel(s!)} is not running`);
-      // A session still linked to a card in Review or Done has finished it (PM-437): the link is
-      // stale, and refusing left the chat messaging the session about a card it was not linked to.
+      // A session whose current card is still open is busy with it (PM-437, PM-1088): its queue
+      // may hold Review cards, but an open focus means real work is underway.
       const linked =
         s!.cardId !== null && s!.cardId !== c.id ? (getCard(this.db, s!.cardId) ?? null) : null;
       if (
@@ -2611,13 +2624,13 @@ export class OrchestratorChat implements OrchestratorToolHost {
         linked?.status !== 'done'
       )
         fail(
-          `${sessionLabel(s!)} is working on ${s!.cardKey}; pick an idle session without a card`,
+          `${sessionLabel(s!)} is working on ${s!.cardKey}; pick an idle session, or wait until that card is in Review or Done`,
         );
       const own = ownWorkers();
       const { sessions, runs } = own.all;
       if (
         runs.some((r) => r.cardId === c.id) ||
-        sessions.some((other) => other.cardId === c.id && other.id !== s!.id)
+        sessions.some((other) => other.id !== s!.id && sessionOwnsCard(other, c.id))
       )
         fail(`${c.key} already has a live worker; check it with get_card / worker_output`);
       // Handing a card to an idle session that already exists takes no new CLI slot, so the
@@ -2651,6 +2664,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
       );
       if (instance.superviseSessions)
         this.service.sessionSupervision.assertCanEnroll(orchestratorId, s!.id);
+      const alreadyOwned = sessionOwnsCard(s!, c.id);
       const result = this.supervisor.attachCard(s!.id, c.id, {
         send: true,
         ...(prompt ? { prompt } : {}),
@@ -2670,14 +2684,16 @@ export class OrchestratorChat implements OrchestratorToolHost {
         assigned: true,
         ...(linked
           ? {
-              unlinked: `${linked.key} (${linked.status === 'review' ? 'Review' : 'Done'}) is no longer linked to ${sessionLabel(s!)}`,
+              replaced: `${linked.key} (${linked.status === 'review' ? 'Review' : 'Done'}) is no longer its current card; it stays in the session's queue until it is done`,
             }
           : {}),
         delivery: result.sent
           ? result.queued
             ? 'queued: the session is down; it gets the task when it comes back'
             : 'sent, not confirmed: check with worker_output before sending anything again'
-          : 'linked only: this session is not an AI CLI, so the task was not typed in',
+          : alreadyOwned
+            ? 'refocused: this session already owned the card, so the task was not typed in again (send details with message_worker if it needs them)'
+            : 'linked only: this session is not an AI CLI, so the task was not typed in',
         session: sessionBrief(result.session),
         card: brief(getCard(this.db, c.id) ?? c),
       };

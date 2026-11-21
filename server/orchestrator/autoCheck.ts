@@ -252,8 +252,7 @@ export class AutoCheck {
       this.deps
         .listSessions()
         .filter((s) => !s.orchestratorId && s.status === 'running' && s.tailState === 'running')
-        .map((s) => s.cardId)
-        .filter((c): c is number => typeof c === 'number'),
+        .flatMap((s) => s.cards?.map((c) => c.id) ?? (s.cardId != null ? [s.cardId] : [])),
     );
     const moved = new Set(
       goals

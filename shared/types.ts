@@ -524,6 +524,14 @@ export type AgentTerminal = 'pty' | 'pipe';
 export type AgentSessionStatus = 'running' | 'exited' | 'killed' | 'dead';
 export type AgentDesiredState = 'running' | 'stopped';
 
+/** One card a session owns (PM-1088); AgentSession.cards lists the focus card first. */
+export interface SessionCard {
+  id: number;
+  key: string;
+  title: string;
+  status: CardStatus;
+}
+
 /** Token usage of one agent session, from the CLI's own transcript (Claude Code only). */
 export interface AgentTokenUsage {
   input: number;
@@ -566,6 +574,11 @@ export interface AgentSession {
    */
   lastKeyAt?: string | null;
   cardKey: string | null;
+  /**
+   * Every card this session owns (PM-1088): a work queue, the focus card (cardId) first. Always
+   * present in server responses; older fixtures without it own only their focus card.
+   */
+  cards?: SessionCard[];
   pid: number | null;
   status: AgentSessionStatus;
   exitCode: number | null;

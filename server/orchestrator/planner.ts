@@ -124,7 +124,13 @@ export function planOrchestration(
     projectCounts.set(worker.projectId, (projectCounts.get(worker.projectId) ?? 0) + 1);
     providerCounts.set(worker.providerId, (providerCounts.get(worker.providerId) ?? 0) + 1);
   }
-  for (const worker of workers) if (worker.cardId != null) liveCards.add(worker.cardId);
+  for (const worker of workers) {
+    if ('terminal' in worker) {
+      // A live session holds every card in its queue (PM-1088), not only its focus.
+      if (worker.cards) for (const card of worker.cards) liveCards.add(card.id);
+      else if (worker.cardId != null) liveCards.add(worker.cardId);
+    } else if (worker.cardId != null) liveCards.add(worker.cardId);
+  }
   const latestRuns = new Map<number, PlanningRun>();
   for (const run of snapshot.runs) {
     if (run.cardId != null && run.id > (latestRuns.get(run.cardId)?.id ?? -1))

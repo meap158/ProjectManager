@@ -177,6 +177,14 @@ anything.
 
 ## Gotchas
 
+- PM-1088: a session owns several cards (`agent_session_cards`), and `agent_sessions.card_id` is
+  its focus card, always a member of that set. Every writer must keep the invariant: attach and
+  `create_card` add the queue row, focus changes stay inside the queue, and `card_id: null`
+  (detach) removes the focused card from it; `DELETE /agent-sessions/:id/cards/:cardId` removes
+  one card. Done cards leave the queue lazily from any list read, and a focus card reaching
+  Review or Done passes focus to the earliest still-open owned card. Task text is pasted only
+  when a card is newly owned, never on re-focus.
+
 - PM-1086: automatically refresh saved Grok credentials only from a matching live login with
   the same issuer, provider principal and team. Email alone does not authorize replacement.
   The renewal notice contains account metadata only.

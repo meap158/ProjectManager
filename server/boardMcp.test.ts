@@ -96,6 +96,10 @@ describe('card-scoped board MCP', () => {
       (db.prepare('SELECT card_id FROM agent_sessions WHERE id = 1').get() as { card_id: number })
         .card_id,
     ).toBe(card.id);
+    // The focus card is also the session's first owned card (PM-1088).
+    expect(
+      db.prepare('SELECT card_id FROM agent_session_cards WHERE session_id = 1').all(),
+    ).toEqual([{ card_id: card.id }]);
     expect(
       db.prepare('SELECT action FROM board_agent_audit WHERE card_id = ?').all(card.id),
     ).toEqual([{ action: 'create_card' }]);
@@ -103,6 +107,73 @@ describe('card-scoped board MCP', () => {
     expect(getCard(db, card.id)?.status).toBe('review');
     // No hopping: with a card assigned, create_card is refused.
     expect((await result('create_card', { title: 'Another' })).isError).toBe(true);
+  });
+
+  it('gives a Grok orchestrator chat its board server without touching a project folder', () => {
+    const { db } = setup();
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pm-board-grok-'));
+    const projectDir = mkdtempSync(path.join(os.tmpdir(), 'pm-board-grok-project-'));
+    const chatDir = path.join(dataDir, 'orchestrators', '11111111-1111-4111-8111-111111111111');
+    try {
+      const project = boardConnection(
+        db,
+        dataDir,
+        { kind: 'session', id: 1, logPath: 'grok-project' },
+        'grok',
+        ['grok', '--resume', 'abc'],
+        { KEEP: '1' },
+        projectDir,
+      );
+      expect(project.command).toEqual(['grok', '--resume', 'abc']);
+      expect(project.env.PM_BOARD_TOKEN).toBeUndefined();
+      expect(project.env.KEEP).toBe('1');
+
+      const chat = boardConnection(
+        db,
+        dataDir,
+        { kind: 'session', id: 1, logPath: 'grok-chat' },
+        'grok',
+        ['grok', '--resume', 'abc'],
+        { KEEP: '1' },
+        chatDir,
+      );
+      expect(chat.command).toEqual(['grok', '--trust', '--resume', 'abc']);
+      expect(chat.env.PM_BOARD_TOKEN).toHaveLength(64);
+      expect(chat.command.join(' ')).not.toContain(chat.env.PM_BOARD_TOKEN!);
+      const raw = readFileSync(path.join(chatDir, '.grok', 'config.toml'), 'utf8');
+      expect(raw).toContain('[mcp_servers.projectmanager]');
+      expect(raw).toContain('${PM_BOARD_TOKEN}');
+      expect(raw).not.toContain(chat.env.PM_BOARD_TOKEN);
+      expect(raw).toContain(JSON.stringify(dataDir));
+
+      const again = boardConnection(
+        db,
+        dataDir,
+        { kind: 'session', id: 1, logPath: 'grok-chat' },
+        'grok',
+        ['grok', '--trust', '--resume', 'abc'],
+        {},
+        path.join(chatDir, '..', '11111111-1111-4111-8111-111111111111'),
+      );
+      expect(again.command).toEqual(['grok', '--trust', '--resume', 'abc']);
+      expect(again.env.PM_BOARD_TOKEN).toBe(chat.env.PM_BOARD_TOKEN);
+
+      const outside = boardConnection(
+        db,
+        dataDir,
+        { kind: 'session', id: 1, logPath: 'grok-escape' },
+        'grok',
+        ['grok'],
+        {},
+        path.join(dataDir, 'orchestrators'),
+      );
+      expect(outside.command).toEqual(['grok']);
+      expect(outside.env.PM_BOARD_TOKEN).toBeUndefined();
+    } finally {
+      db.close();
+      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(projectDir, { recursive: true, force: true });
+    }
   });
 
   it('keeps tokens out of argv and preserves existing CLI configuration', () => {

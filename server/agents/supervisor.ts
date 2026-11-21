@@ -58,6 +58,7 @@ import type {
   CardStatus,
   InstallRecipe,
   RunChanges,
+  SessionCard,
   CodexAccountsState,
 } from '../../shared/types.js';
 import { isTerminalReport, stripTerminalReports } from '../../shared/terminalReports.js';
@@ -303,6 +304,8 @@ interface SessionBatch {
   codexProfile?: { id: string; name: string; home: string } | null;
   /** Per log folder, the `.base` sidecars present: only compacted logs have one (`fileStat`). */
   baseFiles: Map<string, Set<string>>;
+  /** Every session's owned cards (PM-1088), one query per list instead of one per row. */
+  cards: Map<number, SessionCard[]>;
 }
 
 interface SessionRow {
@@ -1230,7 +1233,25 @@ export class AgentSupervisor {
       )
       .all() as { session_id: number; bytes: number }[])
       queued.set(r.session_id, r.bytes);
-    return { autoContinue, queued, baseFiles: new Map() };
+    const cards = new Map<number, SessionCard[]>();
+    for (const r of this.db
+      .prepare(
+        `SELECT j.session_id, c.id, ('PM-' || c.id) AS key, c.title, c.status
+           FROM agent_session_cards j JOIN cards c ON c.id = j.card_id
+          ORDER BY j.session_id, j.added_at, j.card_id`,
+      )
+      .all() as {
+      session_id: number;
+      id: number;
+      key: string;
+      title: string;
+      status: CardStatus;
+    }[]) {
+      const list = cards.get(r.session_id) ?? [];
+      list.push({ id: r.id, key: r.key, title: r.title, status: r.status });
+      cards.set(r.session_id, list);
+    }
+    return { autoContinue, queued, baseFiles: new Map(), cards };
   }
 
   getSession(id: number, projectId?: number): AgentSession | null {
@@ -1360,8 +1381,16 @@ export class AgentSupervisor {
         input.orchestratorId ?? null,
       );
     const id = Number(result.lastInsertRowid);
-    // CLIs without a launch flag for the name get it by /rename once they're ready.
+    if (card) {
+      // The card is the first entry of the session's queue (PM-1088); card_id stays the focus.
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO agent_session_cards (session_id, card_id, added_at) VALUES (?, ?, ?)`,
+        )
+        .run(id, card.id, ts);
+    }
     if (chosenName && !explicit && !provider.nameArg && RENAMABLE.has(providerId)) {
+      // CLIs without a launch flag for the name get it by /rename once they're ready.
       setSetting(this.db, renameKey(id), chosenName);
     }
     // A first prompt is the first message you sent it.
@@ -1407,10 +1436,13 @@ export class AgentSupervisor {
   }
 
   /**
-   * Make a card the session's current task, so an agent that already has context keeps working
-   * in the same conversation. With `send`, the card's task is pasted into the session (bracketed
-   * paste, so multi-line text arrives as one message) and submitted; only AI CLIs receive it, as
-   * a shell would run each pasted line as a command. `cardId: null` detaches.
+   * Hand a card to the session (PM-1088): the card joins its queue and becomes the focus it
+   * works on, so an agent that already has context keeps working in the same conversation. With
+   * `send`, the card's task is pasted into the session (bracketed paste, so multi-line text
+   * arrives as one message) and submitted; only AI CLIs receive it, as a shell would run each
+   * pasted line as a command. The task text goes in once, when the card is newly owned:
+   * re-focusing a card already in the queue never repeats the prompt. `cardId: null` detaches
+   * the focused card entirely.
    */
   attachCard(
     id: number,
@@ -1420,12 +1452,26 @@ export class AgentSupervisor {
     const row = this.getSessionRow(id);
     if (!row) throw new AgentError(404, 'Session not found');
     if (cardId === null) {
+      if (row.card_id !== null) {
+        this.db
+          .prepare(`DELETE FROM agent_session_cards WHERE session_id = ? AND card_id = ?`)
+          .run(id, row.card_id);
+      }
       this.db.prepare(`UPDATE agent_sessions SET card_id = NULL WHERE id = ?`).run(id);
       return { session: this.getSession(id)!, queued: false, sent: false };
     }
     const card = getCard(this.db, cardId);
     if (!card || card.projectId !== row.project_id) {
       throw new AgentError(404, "Card not found in this session's project");
+    }
+    const alreadyOwned =
+      this.db
+        .prepare(`SELECT 1 FROM agent_session_cards WHERE session_id = ? AND card_id = ?`)
+        .get(id, cardId) != null;
+    if (!alreadyOwned) {
+      this.db
+        .prepare(`INSERT INTO agent_session_cards (session_id, card_id, added_at) VALUES (?, ?, ?)`)
+        .run(id, cardId, now());
     }
     // Sessions named after their previous card ("PM-4: …", set automatically) follow the new card;
     // a name the user chose is kept.
@@ -1437,7 +1483,7 @@ export class AgentSupervisor {
       updateCard(this.db, card.id, { status: 'in_progress' });
     }
     const isAiCli = getProvider(row.provider_id)?.binary != null;
-    if (!options.send || !isAiCli) {
+    if (alreadyOwned || !options.send || !isAiCli) {
       return { session: this.getSession(id)!, queued: false, sent: false };
     }
     const prompt = this.withImages(
@@ -1451,6 +1497,26 @@ export class AgentSupervisor {
       .replaceAll('\x1b[201~', '');
     const { queued } = this.sendInput(id, `\x1b[200~${prompt}\x1b[201~\r`);
     return { session: this.getSession(id)!, queued, sent: true };
+  }
+
+  /**
+   * Takes one card out of a session's queue (PM-1088). If it was the focus, focus passes to the
+   * earliest still-open owned card, or clears when none is left.
+   */
+  removeSessionCard(id: number, cardId: number): AgentSession | null {
+    const row = this.getSessionRow(id);
+    if (!row) return null;
+    const card = getCard(this.db, cardId);
+    if (!card || card.projectId !== row.project_id) {
+      throw new AgentError(404, "Card not found in this session's project");
+    }
+    const removed = this.db
+      .prepare(`DELETE FROM agent_session_cards WHERE session_id = ? AND card_id = ?`)
+      .run(id, cardId);
+    if (removed.changes === 0 || row.card_id !== cardId) return this.getSession(id);
+    const open = (c: SessionCard) => c.status !== 'review' && c.status !== 'done';
+    this.focusCard(row, this.sessionCards(id).find(open) ?? null);
+    return this.getSession(id);
   }
 
   /** Write stdin: straight to the live process, or queued durably when it is down. */
@@ -2228,14 +2294,16 @@ export class AgentSupervisor {
         },
       ]),
     );
-    // Live interactive sessions linked to cards (newest wins) power the board's "live" badge.
+    // Live interactive sessions owning cards (newest wins) power the board's "live" badge.
+    // Ownership is the queue (PM-1088): a session running several cards shows on each of them.
     const sessions = this.db
       .prepare(
-        `SELECT id, card_id FROM agent_sessions
-          WHERE project_id = ? AND card_id IS NOT NULL AND desired_state = 'running'
-          ORDER BY id`,
+        `SELECT j.card_id, s.id
+           FROM agent_session_cards j JOIN agent_sessions s ON s.id = j.session_id
+          WHERE s.project_id = ? AND s.desired_state = 'running'
+          ORDER BY s.id`,
       )
-      .all(projectId) as { id: number; card_id: number }[];
+      .all(projectId) as { card_id: number; id: number }[];
     for (const row of sessions) {
       if (!this.live.has(`session:${row.id}`)) continue;
       const summary = summaries.get(row.card_id) ?? {
@@ -2890,6 +2958,7 @@ export class AgentSupervisor {
             row.provider_id,
             baseArgv,
             env,
+            row.cwd,
           )
         : { command: baseArgv, env };
       // Global / per-CLI permission level (Settings), applied at every launch and relaunch. A
@@ -3178,7 +3247,13 @@ export class AgentSupervisor {
       )
       .all() as unknown as SessionRow[];
     // The selected Codex login reads several credential files: once per pass, not per session.
-    const batch = { autoContinue: new Map(), queued: new Map(), baseFiles: new Map() };
+    // Titles never read the card queue, so its map stays empty here.
+    const batch: SessionBatch = {
+      autoContinue: new Map(),
+      queued: new Map(),
+      baseFiles: new Map(),
+      cards: new Map(),
+    };
     for (const row of rows) {
       if (!this.live.has(`session:${row.id}`)) continue;
       const pending = getSetting<string>(this.db, renameKey(row.id));
@@ -3415,6 +3490,7 @@ export class AgentSupervisor {
               row.provider_id,
               command,
               runEnv,
+              cwd,
             )
           : { command, env: runEnv };
         const resolved = await resolveArgv(connection.command);
@@ -3969,6 +4045,13 @@ export class AgentSupervisor {
             row.last_input_at ?? '',
           )
         : null;
+    // The queue follows the board (PM-1088): done cards leave, a closed focus card hands focus
+    // to the next open one. Cheap when nothing changed; converges from any list read.
+    const owned = this.syncOwnedCards(
+      row,
+      batch ? (batch.cards.get(row.id) ?? []) : this.sessionCards(row.id),
+    );
+    const focusCard = owned.find((c) => c.id === row.card_id) ?? null;
     return {
       restartProgress: this.restarting.get(row.id)?.phase ?? null,
       restartError: this.restarting.get(row.id)?.error ?? null,
@@ -3990,7 +4073,12 @@ export class AgentSupervisor {
       cwd: row.cwd,
       terminal: row.terminal,
       cardId: row.card_id,
-      cardKey: row.card_id ? (getCard(this.db, row.card_id)?.key ?? null) : null,
+      cardKey: focusCard
+        ? focusCard.key
+        : row.card_id
+          ? (getCard(this.db, row.card_id)?.key ?? null)
+          : null,
+      cards: focusCard ? [focusCard, ...owned.filter((c) => c.id !== focusCard.id)] : owned,
       orchestratorId: row.orchestrator_id ?? null,
       lastInputAt: row.last_input_at ?? null,
       lastKeyAt: this.draftKeystroke.has(row.id)
@@ -4013,6 +4101,60 @@ export class AgentSupervisor {
       tailState,
       question,
     };
+  }
+
+  /** The session's owned cards, oldest first (list reads batch this one query per list). */
+  private sessionCards(sessionId: number): SessionCard[] {
+    return this.db
+      .prepare(
+        `SELECT c.id, ('PM-' || c.id) AS key, c.title, c.status
+           FROM agent_session_cards j JOIN cards c ON c.id = j.card_id
+          WHERE j.session_id = ? ORDER BY j.added_at, j.card_id`,
+      )
+      .all(sessionId) as unknown as SessionCard[];
+  }
+
+  /**
+   * Keeps the owned set and the focus card in step with the board (PM-1088), cheaply, from
+   * whatever read noticed the change: done cards leave the queue, and when the focus card
+   * itself closed (Review or Done) focus passes to the earliest still-open owned card. A Review
+   * focus stays put when nothing else is open, so a session awaiting validation still shows its
+   * card. The write is guarded on the old focus, so overlapping reads cannot advance twice.
+   */
+  private syncOwnedCards(row: SessionRow, owned: SessionCard[]): SessionCard[] {
+    const open = (c: SessionCard) => c.status !== 'review' && c.status !== 'done';
+    for (const done of owned.filter((c) => c.status === 'done')) {
+      this.db
+        .prepare(`DELETE FROM agent_session_cards WHERE session_id = ? AND card_id = ?`)
+        .run(row.id, done.id);
+    }
+    const cards = owned.filter((c) => c.status !== 'done');
+    if (row.card_id === null) return cards;
+    const focus = cards.find((c) => c.id === row.card_id);
+    if (focus === undefined) {
+      // The focus card was done and left the queue: focus passes to the next open card, or
+      // clears when only Review cards remain owned.
+      this.focusCard(row, cards.find(open) ?? null);
+      return cards;
+    }
+    if (open(focus)) return cards;
+    const next = cards.find((c) => c.id !== focus.id && open(c)) ?? null;
+    if (next === null && focus.status === 'review') return cards;
+    this.focusCard(row, next);
+    return cards;
+  }
+
+  /** Points a session at a card it owns (or null), renaming auto-named sessions to follow. */
+  private focusCard(row: SessionRow, card: SessionCard | null): void {
+    const autoNamed = /^[A-Z]+-\d+: /.test(row.name);
+    const name = card && autoNamed ? `${card.key}: ${card.title}`.slice(0, 80) : row.name;
+    const updated = this.db
+      .prepare(`UPDATE agent_sessions SET card_id = ?, name = ? WHERE id = ? AND card_id = ?`)
+      .run(card?.id ?? null, name, row.id, row.card_id);
+    if (updated.changes > 0) {
+      row.card_id = card?.id ?? null;
+      row.name = name;
+    }
   }
 
   private toRun(row: RunRow, projectedCardKey?: string | null): AgentRun {

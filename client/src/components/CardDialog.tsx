@@ -670,11 +670,15 @@ export function CardDialog({
                     value={attachTo ?? liveSessions[0]!.id}
                     options={liveSessions.map((x) => {
                       const cli = providers?.find((p) => p.id === x.providerId)?.name;
+                      // Which CLI it is, and the cards in its queue, as right-hand meta.
+                      const cards = x.cards?.map((c) => c.key) ?? (x.cardKey ? [x.cardKey] : []);
                       return {
                         value: x.id,
                         label: x.name,
-                        // Which CLI it is, and the card it's on, as right-hand meta.
-                        hint: [cli !== x.name ? cli : null, x.cardKey ? `on ${x.cardKey}` : null]
+                        hint: [
+                          cli !== x.name ? cli : null,
+                          cards.length ? `on ${cards.join(', ')}` : null,
+                        ]
                           .filter(Boolean)
                           .join(' · '),
                       };

@@ -17,7 +17,7 @@ No production instances have been enabled. Recovery, master tools and UI remain 
 - **All projects except (PM-528):** the scope can also be every project but some. It is stored as an empty `projectIds` plus `excludedProjectIds`; `OrchestratorService` hands every reader `projectIds` as all current projects minus the excluded ones (so projects added later join) and stores the scope back in that form, never as the expanded list. An exclusion that leaves nothing matches no project. The form's Project scope offers All projects, All projects except… and Only these projects; the last two show the chosen projects as removable chips with a searchable picker to add more (PM-549). Save sits in the sticky form header as well as at the bottom.
 - Periodic board and worker inspection with an explicit audit trail of decisions and outcomes.
 - Capacity-aware dispatch using installed providers, fresh quota reports, quota reserve and global/project/provider concurrency bounds. Unknown quota remains visibly unknown with an explicit policy.
-- **Own workers only (PM-417):** `maxWorkers`, `maxWorkersPerProject` and `maxWorkersPerProvider` count only workers the orchestrator owns: runs it dispatched, sessions it started or handed a card to (`start_session`, `assign_card`; ownership ends when the session moves to another card) and sessions enrolled in its supervision. Sessions the owner started by hand never use up the limit. Every live worker still blocks its own card. The machine-wide safety cap of 32 counts automation only (PM-668): runs, and sessions any orchestrator owns. The owner's own terminals never fill it, so with 40 hand-opened sessions an orchestrator can still start a session in a project that has CLI slots left; low memory or disk still stops it (`resourceBlock`). The plan decision and `overview` show own versus other workers. Ownership lives in `server/orchestrator/ownedWorkers.ts`.
+- **Own workers only (PM-417):** `maxWorkers`, `maxWorkersPerProject` and `maxWorkersPerProvider` count only workers the orchestrator owns: runs it dispatched, sessions it started or handed a card to (`start_session`, `assign_card`; ownership lasts while that card is still in the session's queue, so a queued card in Review keeps it until it is done) and sessions enrolled in its supervision. Sessions the owner started by hand never use up the limit. Every live worker still blocks every card it owns (PM-1088). The machine-wide safety cap of 32 counts automation only (PM-668): runs, and sessions any orchestrator owns. The owner's own terminals never fill it, so with 40 hand-opened sessions an orchestrator can still start a session in a project that has CLI slots left; low memory or disk still stops it (`resourceBlock`). The plan decision and `overview` show own versus other workers. Ownership lives in `server/orchestrator/ownedWorkers.ts`.
 - **Runs get the Settings permission level (PM-419):** a run an orchestrator starts (the background loop or the chat's `dispatch_worker`) uses the level Settings > Agent permissions gives that CLI, as an interactive session would (`runLevel` in `server/agents/permissions.ts`). Claude's default, auto mode, becomes `--permission-mode auto`: commands its classifier judges safe run, risky ones are blocked. Read, edit and full map onto the run autonomy of the same name, and "CLI default" keeps edit. The mode is stored on the run (`permission_mode`) and shown on its card as "auto mode". Every Claude run, manual or not, also gets `--allowedTools mcp__projectmanager`, so its card-scoped board tools work with nobody there to approve them; Antigravity runs likewise receive `--settings '{"permissions":{"allow":["mcp(projectmanager/*)"]}}'` unless `--settings` is already set. Before this, runs were edit-only: every shell command and board tool was denied, so they could only report.
 - **Only its own In progress work is recovered (PM-420):** the background loop picks an In progress card with no live worker back up only when this orchestrator worked on it before (a run it dispatched, a session it started or handed the card to, or one it supervises: `ownedCardIds` in `ownedWorkers.ts`). Any other In progress card waits as `foreign_work` ("In progress under work this orchestrator did not start; its chat decides"), because a session not linked to the card is often still on it. The chat can still start a worker on such a card when it judges that right. To do cards are unchanged.
 - **No new workers on a full machine (PM-424):** before starting a worker (background dispatch, the chat's `assign_card` and `dispatch_worker`, and the plan preview) the planner checks free space on every drive holding a project in scope and the temp folder (builds and tests write there), and free memory. Under 2 GB of disk or 1 GB of memory the card waits as `low_resources` with the drive and amounts in the reason. Running work is left alone, and work starts again once there is room. A run once failed `npm run check` with ENOSPC on a full C:. Code: `server/orchestrator/resources.ts` (thresholds are constants there, read at most every 15 seconds).
@@ -49,8 +49,8 @@ its project's alerts, so it can trace back and coordinate instead of starting bl
 
 ## Chatting with an orchestrator (its own CLI)
 
-Each orchestrator has a chat: a normal agent session (Claude Code, Codex, OpenCode or Antigravity,
-the first of its providers that is installed) whose `agent_sessions.orchestrator_id` names the
+Each orchestrator has a chat: a normal agent session (Claude Code, Codex, Grok, OpenCode or
+Antigravity, the first of its providers that is installed) whose `agent_sessions.orchestrator_id` names the
 orchestrator (`server/orchestrator/chat.ts`). It runs in its own folder, `data/orchestrators/<id>/`,
 never a project folder. Every open rewrites `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` there with
 the orchestrator's briefing: its settings, each project in scope (path, git state, board counts), its
@@ -89,6 +89,11 @@ and keeps the session's own working directory first. In interactive `agy` sessio
 connect alongside the first prompt turn and are ready from the second turn onward; headless `-p`
 runs have them on the first turn.
 
+Grok loads the same `projectmanager` server from `.grok/config.toml` in that chat folder. Grok reads
+project MCP config from the working directory up to the git root, and the launch passes `--trust`
+so the server is allowed to start. `PM_BOARD_TOKEN` stays in the process environment. A Grok
+session in a project folder does not get this file.
+
 Its `projectmanager` MCP server gives it the orchestrator's tools instead of the single-card ones (same
 transport and capability token, `registerBoardMcp` asks the `OrchestratorToolHost`). All of them
 are limited to the orchestrator's projects at call time:
@@ -114,10 +119,12 @@ messages to workers. Only an id that matches no session in scope stays a bare nu
 activity lines recorded before this change.
 
 - `assign_card`: hand a card to a running CLI session in the card's project, the card dialog's
-  Send to session (`supervisor.attachCard` with `send`): links it, moves it to In progress and
-  types the task in. Only an idle session with no other live card and no undelivered input (a
-  session still linked to a card in Review or Done counts as free: the link moves and the result
-  names the card it left, PM-437);
+  Send to session (`supervisor.attachCard` with `send`): the card joins the session's queue and
+  becomes its current card, it moves to In progress, and the task is typed in only when the
+  session did not already own the card (no duplicate prompts, PM-1088). Only an idle session with
+  no other live card and no undelivered input (a session whose current card is in Review or Done
+  counts as free: focus moves to the new card while the old one stays in the queue until it is
+  done, and the result says so, PM-437);
   never the orchestrator's own chat or another project's session. The state is re-read right
   before typing, and the result says the delivery is unconfirmed, so the chat checks with
   `worker_output` instead of resending.

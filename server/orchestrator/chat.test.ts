@@ -511,6 +511,21 @@ describe('orchestrator chat tools (PM-89)', () => {
     );
     expect(briefing({ name: 'X', providers: [], projectIds: [] } as never, [])).toContain('(none)');
   });
+
+  it('opens a Grok chat when Grok is one of the configured providers', async () => {
+    const { chat, supervisor } = setup({ providers: ['antigravity', 'grok'] });
+    const createSession = vi.fn(async () => ({ id: 3, providerId: 'grok' }) as AgentSession);
+    Object.assign(supervisor, { createSession });
+    vi.mocked(providerStatuses).mockResolvedValueOnce([
+      { id: 'grok', available: true },
+      { id: 'antigravity', available: false },
+    ] as Awaited<ReturnType<typeof providerStatuses>>);
+    await chat.open('master-1', 'grok');
+    expect(createSession).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ orchestratorId: 'master-1', providerId: 'grok' }),
+    );
+  });
 });
 
 describe('orchestrator chat keeps long sessions on track (PM-400)', () => {
@@ -679,10 +694,10 @@ describe('orchestrator chat hands cards to CLI sessions (PM-399)', () => {
       new RegExp(`working on ${working.key}`),
     );
     const result = (await call('assign_card', { card: mine.key, sessionId: 42 })) as {
-      unlinked: string;
+      replaced: string;
     };
-    expect(result.unlinked).toBe(
-      `${reviewed.key} (Review) is no longer linked to "finished" (session 42)`,
+    expect(result.replaced).toBe(
+      `${reviewed.key} (Review) is no longer its current card; it stays in the session's queue until it is done`,
     );
     expect(attachCard).toHaveBeenCalledWith(42, mine.id, expect.anything());
     db.close();
@@ -1075,7 +1090,7 @@ it('rejects chat providers outside configured scope and does not fall back to un
   const { chat, db, instance } = setup();
   try {
     await expect(chat.open(instance.id, 'claude')).rejects.toThrow(/configured provider/);
-    instance.providers = ['grok'];
+    instance.providers = ['shell'];
     await expect(chat.open(instance.id)).rejects.toThrow(/chat needs/);
   } finally {
     db.close();

@@ -624,6 +624,13 @@ export function registerAgentRoutes(app: Hono, db: Db, supervisor: AgentSupervis
     return c.json(supervisor.attachCard(parseId(c), cardId, options));
   });
 
+  // Take one card out of a session's queue (PM-1088); the focus passes to its next open card.
+  app.delete('/agent-sessions/:id/cards/:cardId', (c) => {
+    const session = supervisor.removeSessionCard(parseId(c), parseId(c, 'cardId'));
+    if (!session) throw new AgentError(404, 'Session not found');
+    return c.json(session);
+  });
+
   app.post('/agent-sessions/:id/input', async (c) => {
     const id = parseId(c);
     const body = await parseBody(c, inputBody);

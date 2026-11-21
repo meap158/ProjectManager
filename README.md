@@ -324,7 +324,9 @@ GitHub Project status.
 ## AI agents in real terminals
 
 The **Agents** workspace brings your existing coding CLIs together. Every row and pane shows the
-session's project and linked card, so you can switch tasks without losing context.
+session's project and its cards, so you can switch tasks without losing context. A session can
+own several cards at once (PM-1088): the one it works on now plus a queue, and when the current
+card reaches Review or Done the next one in the queue takes over.
 
 | Agent       | Exact resume after a restart | Name syncs with `/rename` |
 | ----------- | :--------------------------: | :-----------------------: |
@@ -335,7 +337,8 @@ session's project and linked card, so you can switch tasks without losing contex
 | Antigravity |              ✅              |            n/a            |
 
 - **Hand over a card.** Choose an agent and it starts in a terminal with the task typed in. The
-  card moves to **In progress**.
+  card moves to **In progress**. Send more cards to the same session and they queue up; the
+  task text is only typed once per card.
 - **One-shot runs.** Let the agent run on its own; when it finishes you see what changed and
   choose **Accept** or **Reject**.
 - **Pick how much it may do:** Read-only, Edit files, or Full access, globally or per agent.

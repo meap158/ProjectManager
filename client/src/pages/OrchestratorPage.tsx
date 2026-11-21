@@ -15,6 +15,7 @@ import type {
   OrchestratorEvent,
 } from '../../../shared/orchestrator';
 import { projectAttention } from '../../../shared/projectAttention';
+import { sessionOwnsCard } from '../../../shared/sessionCards';
 import './orchestrator.css';
 import { serialPoll } from '../lib/serialPoll';
 import { RunCard } from '../components/RunCard';
@@ -517,11 +518,12 @@ export function OrchestratorPage() {
                     (liveFeed.summary?.live ?? activeRuns.length) + activeSessions.length;
                   // Cards in progress with no live worker still count as being worked on; cards
                   // in Review wait for a person and show in Board, so they are left out here.
+                  // A session staffs every card in its queue (PM-1088), not only its focus.
                   const unstaffedCards = scopedInFlightCards.filter(
                     (c) =>
                       c.status === 'in_progress' &&
                       !activeRunCards.has(c.id) &&
-                      !activeSessions.some((s) => s.cardId === c.id),
+                      !activeSessions.some((s) => sessionOwnsCard(s, c.id)),
                   );
                   const totalBeingWorkedOnCount = liveWorkersCount + unstaffedCards.length;
 

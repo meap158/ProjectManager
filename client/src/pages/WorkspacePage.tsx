@@ -86,6 +86,13 @@ function saveSelectedWork(key: WorkKey | null): void {
 }
 let cachedSessions: AgentSession[] | null = null;
 
+/** Cards a session owns (PM-1088), focus first; shapes without the queue show just the focus. */
+function sessionCardChips(s: AgentSession): { id: number; key: string; title: string }[] {
+  return (
+    s.cards ?? (s.cardKey && s.cardId != null ? [{ id: s.cardId, key: s.cardKey, title: '' }] : [])
+  );
+}
+
 export function resetWorkspaceCache(): void {
   cachedWorkspaceLayout = null;
   cachedSessions = null;
@@ -840,34 +847,59 @@ function Pane({
             <Link to={`/projects/${s.projectId}?tab=agents`} className="truncate">
               {projectName}
             </Link>
-            {s.cardKey && (
-              <>
+            {sessionCardChips(s)
+              .slice(0, 3)
+              .map((card, index) => (
+                <span key={card.id} className="pane-card-chip">
+                  <span aria-hidden="true">·</span>
+                  <Link
+                    to={`/projects/${s.projectId}?tab=board`}
+                    className="mono"
+                    title={
+                      index === 0
+                        ? `Current card: ${card.key}${card.title ? `: ${card.title}` : ''}`
+                        : `In this session's queue: ${card.key}${card.title ? `: ${card.title}` : ''}`
+                    }
+                  >
+                    {card.key}
+                  </Link>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title={`Unlink ${card.key} from this session (the session keeps running)`}
+                    aria-label={`Unlink ${card.key}`}
+                    onClick={() =>
+                      api.removeSessionCard(s.id, card.id).then(
+                        (session) => onChanged(session),
+                        (e: Error) => onError(e.message),
+                      )
+                    }
+                  >
+                    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                      <path
+                        d="M2 2l6 6M8 2l-6 6"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                </span>
+              ))}
+            {sessionCardChips(s).length > 3 && (
+              <span className="pane-card-chip">
                 <span aria-hidden="true">·</span>
-                <Link to={`/projects/${s.projectId}?tab=board`} className="mono">
-                  {s.cardKey}
-                </Link>
-                <button
-                  type="button"
-                  className="icon-btn icon-btn-sm"
-                  title={`Unlink ${s.cardKey} from this session (the session keeps running)`}
-                  aria-label={`Unlink ${s.cardKey}`}
-                  onClick={() =>
-                    api.attachCardToSession(s.id, null).then(
-                      (r) => onChanged(r.session),
-                      (e: Error) => onError(e.message),
-                    )
-                  }
+                <Link
+                  to={`/projects/${s.projectId}?tab=board`}
+                  className="mono"
+                  title={`More cards in this session's queue: ${sessionCardChips(s)
+                    .slice(3)
+                    .map((c) => c.key)
+                    .join(', ')}`}
                 >
-                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                    <path
-                      d="M2 2l6 6M8 2l-6 6"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
-              </>
+                  +{sessionCardChips(s).length - 3}
+                </Link>
+              </span>
             )}
           </span>
         </div>

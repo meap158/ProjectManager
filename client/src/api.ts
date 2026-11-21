@@ -546,6 +546,9 @@ export const api = {
       `/agent-sessions/${id}/card`,
       { cardId, send, prompt },
     ),
+  /** Takes one card out of a session's queue (PM-1088); its next open card becomes the focus. */
+  removeSessionCard: (id: number, cardId: number) =>
+    request<AgentSession>('DELETE', `/agent-sessions/${id}/cards/${cardId}`),
   /** Saves an image for a session (PM-54); returns its absolute path to paste into the CLI. */
   uploadSessionImage: (id: number, image: { name: string; type: string; data: string }) =>
     request<{ path: string }>('POST', `/agent-sessions/${id}/images`, image),
