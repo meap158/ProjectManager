@@ -6389,6 +6389,56 @@ body.is-reordering-rows {
   .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras .work-search {
     grid-column: 1;
   }
+}
+
+/* The search also stays behind its button on roomier touch layouts (phones in landscape or
+   folds, "desktop site", small tablets: PM-1099), where the input would otherwise sit inline
+   with no button to collapse it. Coarse pointers only: a touchless window keeps the full row. */
+@media (max-width: 900px) and (pointer: coarse) {
+  .workspace-mobile-actions {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .workspace-mobile-actions .btn {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .workspace-mobile-actions .work-search-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .workspace-mobile-actions .work-search-toggle[aria-expanded='true'] {
+    color: var(--accent);
+  }
+  .workspace-list .work-filter-extras {
+    display: none;
+  }
+  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+    width: 100%;
+  }
+  .workspace-list
+    .work-filters.is-searching:not(.is-expanded)
+    .work-filter-extras
+    > :not(.work-search) {
+    display: none;
+  }
+  /* The Filters toggle keeps revealing the whole sheet here too. */
+  .workspace-list .work-filters.is-expanded .work-filter-extras {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    min-width: 0;
+    width: 100%;
+  }
   .workspace-list .work-filter-extras > .dropdown,
   .workspace-list .work-filter-extras .dropdown-trigger {
     width: 100%;
