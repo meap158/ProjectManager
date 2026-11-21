@@ -6370,9 +6370,12 @@ body.is-reordering-rows {
     gap: 6px;
     min-width: 0;
   }
-  /* The phone search button (PM-1099) reveals only the search field, never the whole
-     filter sheet. */
-  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras {
+  /* The phone search button (PM-1099) is the search's only mobile entry point: the filter
+     sheet never shows it. */
+  .workspace-list .work-filters:not(.is-searching) .work-filter-extras .work-search {
+    display: none;
+  }
+  .workspace-list .work-filters.is-searching .work-filter-extras {
     display: grid;
     grid-column: 1 / -1;
     grid-row: 2;
@@ -6386,7 +6389,7 @@ body.is-reordering-rows {
     > :not(.work-search) {
     display: none;
   }
-  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras .work-search {
+  .workspace-list .work-filters.is-searching .work-filter-extras .work-search {
     grid-column: 1;
   }
 }
@@ -6418,7 +6421,11 @@ body.is-reordering-rows {
   .workspace-list .work-filter-extras {
     display: none;
   }
-  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras {
+  /* The search button is the search's only entry point here too (PM-1099). */
+  .workspace-list .work-filters:not(.is-searching) .work-filter-extras .work-search {
+    display: none;
+  }
+  .workspace-list .work-filters.is-searching .work-filter-extras {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
@@ -6438,6 +6445,9 @@ body.is-reordering-rows {
     gap: 6px;
     min-width: 0;
     width: 100%;
+  }
+  .workspace-list .work-filters.is-searching .work-filter-extras .work-search {
+    grid-column: 1;
   }
   .workspace-list .work-filter-extras > .dropdown,
   .workspace-list .work-filter-extras .dropdown-trigger {
