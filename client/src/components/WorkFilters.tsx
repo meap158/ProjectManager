@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type MutableRefObject } from 'react';
 import { useViewPreference } from '../useViewPreference';
 import { WORK_STATUS_LABELS, workStatus, type WorkItem, type WorkStatus } from './AgentWorkList';
 import { Dropdown } from './Dropdown';
@@ -117,12 +117,17 @@ export function WorkFilters({
   onChange,
   now,
   projectNames,
+  searchOpen = false,
+  searchInputRef,
 }: {
   items: WorkItem[];
   filters: WorkFilterState;
   onChange: (next: WorkFilterState) => void;
   now: number;
   projectNames: Map<number, string>;
+  /** The phone search button (left of + New, PM-1099) has opened the search field. */
+  searchOpen?: boolean;
+  searchInputRef?: MutableRefObject<HTMLInputElement | null>;
 }) {
   // Counts reflect the other filters, so each chip says what clicking it will show.
   const pool = applyWorkFilters(items, filters, now, { ignoreStatus: true });
@@ -160,7 +165,7 @@ export function WorkFilters({
 
   return (
     <div
-      className={`work-filters${expanded ? ' is-expanded' : ''}`}
+      className={`work-filters${expanded ? ' is-expanded' : ''}${searchOpen ? ' is-searching' : ''}`}
       role="search"
       aria-label="Filter agent work"
       onPointerDownCapture={(e) => {
@@ -338,6 +343,7 @@ export function WorkFilters({
         <input
           className="input work-search"
           type="search"
+          ref={searchInputRef}
           value={filters.query}
           onChange={(e) => set({ query: e.target.value })}
           placeholder="Search…"

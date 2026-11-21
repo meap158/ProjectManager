@@ -9,6 +9,7 @@ import {
   useState,
   type FormEvent,
   type MouseEvent,
+  type MutableRefObject,
   type ReactNode,
 } from 'react';
 import { ProviderIcon } from '../components/icons';
@@ -34,6 +35,7 @@ import {
   applyWorkFilters,
   selectedFilters,
   useWorkFilters,
+  type WorkFilterState,
 } from '../components/WorkFilters';
 import { WorkSorter, sortWork, useWorkSort } from '../components/WorkSorter';
 import { readLastAgent, saveLastAgent } from '../lastAgent';
@@ -207,6 +209,11 @@ export function WorkspacePage() {
   const [now, setNow] = useState(0);
   const [mobileNewOpen, setMobileNewOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  // The list view's filters live here so the phone search button (left of + New, like the Board
+  // tab, PM-1099) can clear the query; WorkList renders only while the list view is shown.
+  const [filters, setFilters] = useWorkFilters();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement | null>(null);
   const setView = (next: View) => {
     setViewState(next);
     try {
@@ -486,6 +493,37 @@ export function WorkspacePage() {
           </div>
         )}
         <div className="workspace-mobile-actions">
+          {view === 'list' && (
+            <button
+              type="button"
+              className="icon-btn work-search-toggle"
+              aria-label={searchOpen ? 'Close the search' : 'Search agent work'}
+              aria-expanded={searchOpen}
+              title={
+                searchOpen ? 'Close the search (clears it)' : 'Search agent work by name or card'
+              }
+              onClick={() => {
+                if (searchOpen) {
+                  setSearchOpen(false);
+                  setFilters({ ...filters, query: '' });
+                } else {
+                  setSearchOpen(true);
+                  // After the field is shown.
+                  requestAnimationFrame(() => searchInput.current?.focus());
+                }
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <path
+                  d="M10.5 10.5 14 14"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -598,6 +636,10 @@ export function WorkspacePage() {
           selected={selectedWork}
           onSelect={setSelectedWork}
           reveal={revealSession}
+          filters={filters}
+          setFilters={setFilters}
+          searchOpen={searchOpen}
+          searchInput={searchInput}
           onRevealed={() => setRevealSession(null)}
           renderSession={(session, close, maximized, toggleMaximize, showContinue) => (
             // The same pane as the grid, docked under the list like VS Code's panel.
@@ -1311,6 +1353,10 @@ function WorkList({
   onError,
   reveal,
   onRevealed,
+  filters,
+  setFilters,
+  searchOpen,
+  searchInput,
 }: {
   /** A session to bring into the list (opened from elsewhere): filters hiding it are cleared. */
   reveal: number | null;
@@ -1338,10 +1384,14 @@ function WorkList({
   onRunDeleted: (id: number) => void;
   onOpenSession: (id: number) => void;
   onError: (message: string) => void;
+  /** Owned by the page so the phone search button can clear the query (PM-1099). */
+  filters: WorkFilterState;
+  setFilters: (next: WorkFilterState) => void;
+  searchOpen: boolean;
+  searchInput: MutableRefObject<HTMLInputElement | null>;
 }) {
   const [dockHeight, setDockHeight] = useState<number | null>(readDockHeight);
   const dockPanel = useRef<HTMLDivElement>(null);
-  const [filters, setFilters] = useWorkFilters();
   const [sort, setSort] = useWorkSort();
   const [dockMax, setDockMax] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1622,6 +1672,8 @@ function WorkList({
             onChange={setFilters}
             now={now}
             projectNames={projectName}
+            searchOpen={searchOpen}
+            searchInputRef={searchInput}
           />
         )}
         {allItems.length > 0 && <WorkSorter sort={sort} onChange={setSort} />}

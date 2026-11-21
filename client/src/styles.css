@@ -5333,6 +5333,18 @@ body.is-reordering-rows {
     min-height: 40px;
     padding: 0 10px;
   }
+  /* The list view's search button (left of + New, like the Board tab, PM-1099). */
+  .workspace-mobile-actions .work-search-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .workspace-mobile-actions .work-search-toggle[aria-expanded='true'] {
+    color: var(--accent);
+  }
   .workspace:not(.mobile-new-open) .workspace-new,
   .workspace:not(.mobile-tools-open) .workspace-bar > .bar-group:has(.preset-picker),
   .workspace:not(.mobile-tools-open) .workspace-bar > .bar-group:has(.stepper),
@@ -6357,6 +6369,25 @@ body.is-reordering-rows {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
     min-width: 0;
+  }
+  /* The phone search button (PM-1099) reveals only the search field, never the whole
+     filter sheet. */
+  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+  }
+  .workspace-list
+    .work-filters.is-searching:not(.is-expanded)
+    .work-filter-extras
+    > :not(.work-search) {
+    display: none;
+  }
+  .workspace-list .work-filters.is-searching:not(.is-expanded) .work-filter-extras .work-search {
+    grid-column: 1;
   }
   .workspace-list .work-filter-extras > .dropdown,
   .workspace-list .work-filter-extras .dropdown-trigger {

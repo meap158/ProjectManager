@@ -506,3 +506,26 @@ it.each([false, true])(
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   },
 );
+
+it('collapses the list search behind a button left of New, like the Board tab (PM-1099)', async () => {
+  localStorage.setItem('pm.workspace.view', 'list');
+  await renderWorkspace({ preset: '1', panes: [null], maximized: null });
+  const toggle = await screen.findByRole('button', { name: 'Search agent work' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  // Left of the New button, in the same phone actions row.
+  const newButton = screen.getByRole('button', { name: '+ New' });
+  expect(toggle.closest('.workspace-mobile-actions')).toBe(
+    newButton.closest('.workspace-mobile-actions'),
+  );
+  expect(newButton.previousElementSibling).toBe(toggle);
+  fireEvent.click(toggle);
+  const search = screen.getByLabelText('Search agent work by name or card');
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.change(search, { target: { value: 'Alpha' } });
+  expect((search as HTMLInputElement).value).toBe('Alpha');
+  // Closing the search clears it, the way the Board tab's filter button does.
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect((search as HTMLInputElement).value).toBe('');
+});
