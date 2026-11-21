@@ -48,7 +48,10 @@ const WORKING_LINE = /…\s*\(\s*\d+[smh]\b/;
 const CHOICE_PATTERNS = [
   /[❯›>]\s*1\.\s*\S[^\n]*\n[^\n]*\b2\.\s*\S/,
   /press\s*enter\s*to\s*(?:confirm|select|continue)/i,
-  /enter\s*(?:to\s*)?(?:select|confirm|submit)\b/i,
+  // An instruction ("enter select", "enter Confirm"), never a key label ending one row while the
+  // next row's hint starts the next ("quit\nenter\nselect · esc back", PM-1102): the verb follows
+  // on the same line. ConPTY-collapsed footers still read as one line, so they keep matching.
+  /enter[ \t]*(?:to[ \t]+)?(?:select|confirm|submit)\b/i,
   /↑\s*\/\s*↓\s*(?:to\s*)?(?:navigate|select|choose)/i,
   /\((?:○|●)\)/,
   /[[(]\s*y\s*\/\s*n\s*[\])]/i,

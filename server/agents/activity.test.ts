@@ -214,6 +214,23 @@ ${ESC}[0mThinking…`),
     expect(tailState('Steps:\n1. Install\n2. Run tests\n❯ ')).toBe('idle');
   });
 
+  it('a key label ending one row is not an instruction starting the next (PM-1102)', () => {
+    // Real Codex screen, reported boxed as a question: "enter" is the quit row's key and
+    // "select" starts the next row's hint; nothing here asks for input.
+    const screen = [
+      'L Blender 5.2.1 LTS (h 2. Leave paused Keep it paused; use /goal resume later',
+      'Blender quit              enter',
+      'select · esc back',
+      '  + 11 lines (ctrl+t to expand)',
+      'Conversation interrupted - use /feedback if something went wrong',
+      'Heads up, you have less than 50% of your 5h limit left. Run /status for a breakdown.',
+      'GPT-6.2-Astra low · S:\\Vibe Coding\\Stepframe · Astra',
+    ].join('\n');
+    expect(tailState(screen)).not.toBe('input');
+    // The same words as a same-line instruction still count as a choice.
+    expect(tailState('···Ask Codex to do anything   enter select · esc back')).toBe('input');
+  });
+
   it('spots Claude\'s working line (newer versions drop "esc to interrupt")', () => {
     expect(
       workingInTail('● Reading files\n✱ Tinkering… (3m 22s · ↓ 12.1k tokens · thinking)\n❯ '),
