@@ -177,6 +177,10 @@ anything.
 
 ## Gotchas
 
+- PM-1107: Files continuation reuses a resumable metadata walk. Keep offsets stable within
+  a walk and mark totals partial until it finishes. Directory timestamps prioritize traversal
+  only. They cannot establish the newest file in a subtree.
+
 - PM-1088: a session owns several cards (`agent_session_cards`), and `agent_sessions.card_id` is
   its focus card, always a member of that set. Every writer must keep the invariant: attach and
   `create_card` add the queue row, focus changes stay inside the queue, and `card_id: null`

@@ -147,7 +147,7 @@ export const MAX_FOLDER_LIMIT = 5_000;
  * A folder's contents with sizes and times, for the previewer. One level, or the whole tree below
  * it. Responses stay bounded. A short-lived metadata snapshot is shared across pages and type
  * filters, with bounded concurrent stat calls. Explicit refresh replaces that scope's snapshot.
- * Walk windows grow in 20,000-entry batches when continuation reaches the previous boundary.
+ * The cached walk resumes at its previous boundary in 20,000-entry batches.
  * Links are listed as what they are and never
  * followed, so a link cannot lead the walk outside the project; node_modules and .git are not
  * entered.

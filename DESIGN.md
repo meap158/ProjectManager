@@ -1,5 +1,7 @@
 # DESIGN.md: design source of truth
 
+Overview names the totals affected by scan limits. Files can continue its own scan independently.
+
 Grok account settings show a dismissible status above the account list when a CLI sign-in
 refreshes the matching saved login.
 

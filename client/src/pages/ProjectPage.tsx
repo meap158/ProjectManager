@@ -409,7 +409,9 @@ function Overview({ project }: { project: ProjectDetail }) {
 
       {(code.truncated || disk.truncated) && (
         <div className="notice">
-          This folder is very large; some numbers stop at the scan limit.
+          {code.truncated && 'Code totals are partial because the scan reached its limit. '}
+          {disk.truncated &&
+            'Disk totals are partial because the scan reached its limit. The Files tab uses a separate scan.'}
         </div>
       )}
 

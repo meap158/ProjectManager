@@ -21,19 +21,20 @@ export async function scanDisk(root: string): Promise<DiskStats> {
 
   // Each queue item: absolute dir path + the top-level bucket it belongs to.
   const queue: { dir: string; bucket: string | null }[] = [{ dir: root, bucket: null }];
+  let next = 0;
   let active = 0;
 
   await new Promise<void>((resolve) => {
     const pump = () => {
-      while (active < CONCURRENCY && queue.length > 0 && !truncated) {
-        const item = queue.shift()!;
+      while (active < CONCURRENCY && next < queue.length && !truncated) {
+        const item = queue[next++]!;
         active++;
         processDir(item.dir, item.bucket).finally(() => {
           active--;
           pump();
         });
       }
-      if (active === 0 && (queue.length === 0 || truncated)) resolve();
+      if (active === 0 && (next === queue.length || truncated)) resolve();
     };
 
     const processDir = async (dir: string, bucket: string | null) => {
