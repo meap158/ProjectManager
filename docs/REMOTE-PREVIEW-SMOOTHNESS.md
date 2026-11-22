@@ -107,6 +107,10 @@ Risks to design for, because the origin is same-site, not cross-site:
   pass) and the exact-Host rule, but the interactive proxy must add its own check: a
   per-preview unguessable token bound to the signed-in session (needed anyway, since
   `Origin: null` and same-site origins prove nothing).
+- **Dev servers check who is asking (unverified, test in the spike).** Vite refuses a `Host` it
+  does not know (`allowedHosts`) and Next dev blocks cross-origin requests for its `/_next` dev
+  resources (`allowedDevOrigins`). The proxy should send the app `Host: localhost:<port>` and its
+  own `Origin`, so the app sees an ordinary local request. HMR WebSockets check `Origin` the same way.
 - **Limit of about five concurrent previews** per hostname. Leases free on close or idle.
 - **Allowing non-GET methods and a WebSocket/HMR channel changes AGENTS.md rules** ("GET/HEAD only",
   "never accept a preview WebSocket from another website's origin"). These need explicit owner
