@@ -7,7 +7,8 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { CARD_STATUSES } from '../shared/types.js';
 import type { Db } from './db.js';
-import { getCard, getSetting, insertCard, setSetting, updateCard } from './store.js';
+import { getCard, getProjectRow, getSetting, insertCard, setSetting, updateCard } from './store.js';
+import { GITHUB_TOOL_NAMES, githubRead, githubTools } from './githubWork.js';
 import { cardAttachmentsDir, listAttachments } from './attachments.js';
 import { recordEvent } from './agents/turnState.js';
 import { type SopStore, sopReport } from './sops.js';
@@ -55,6 +56,7 @@ export const BOARD_TOOLS = [
       required: ['title'],
     },
   },
+  ...githubTools(false),
   {
     name: 'sop_check',
     description:
@@ -531,6 +533,13 @@ export function registerBoardMcp(
           })),
           ...(set.error ? { fileError: set.error } : {}),
         };
+        return reply({ content: [{ type: 'text', text: JSON.stringify(value, null, 1) }] });
+      }
+      // GitHub issues and pull requests (PM-1112): read-only, this session's own project only.
+      if (GITHUB_TOOL_NAMES.has(call.name)) {
+        const project = row.project_id ? getProjectRow(db, row.project_id) : null;
+        if (!project) throw new Error('This session belongs to no project');
+        const value = await githubRead(db, project, call.name, call.arguments);
         return reply({ content: [{ type: 'text', text: JSON.stringify(value, null, 1) }] });
       }
       const assigned = row.card_id ? getCard(db, row.card_id) : null;

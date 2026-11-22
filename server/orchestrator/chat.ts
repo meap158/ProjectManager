@@ -55,6 +55,7 @@ import { OrchestratorAssignments } from './assignments.js';
 import { readLimits } from '../agents/limits.js';
 import { ChatDispatchIntent } from './chatIntent.js';
 import { gitCommandWrites, runProjectGit } from './gitTool.js';
+import { GITHUB_TOOL_NAMES, githubRead, githubTools } from '../githubWork.js';
 import { lastReply, readSessionTranscript } from '../agents/sessionTranscript.js';
 import { addEventDetail, eventDetail } from './eventDetails.js';
 import {
@@ -224,6 +225,22 @@ export const ORCHESTRATOR_TOOLS = [
         },
       },
       required: ['projectId', 'title'],
+      additionalProperties: false,
+    },
+  },
+  ...githubTools(true),
+  {
+    name: 'card_from_issue',
+    description:
+      'Put a GitHub issue of one of your projects on its board as a card, linked to the issue (read it first with get_issue). One card per issue: an issue that already has a card is refused. Then dispatch it like any card; commits say "Fixes PM-n" and "Fixes #n".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer', minimum: 1 },
+        number: { type: 'integer', minimum: 1 },
+        status: { type: 'string', enum: CARD_STATUSES },
+      },
+      required: ['projectId', 'number'],
       additionalProperties: false,
     },
   },
@@ -2081,6 +2098,50 @@ export class OrchestratorChat implements OrchestratorToolHost {
           c.id,
         );
       return brief(updated ?? c);
+    }
+
+    if (GITHUB_TOOL_NAMES.has(name)) {
+      const { projectId } = z
+        .object({ projectId: z.number().int().positive() })
+        .passthrough()
+        .parse(args);
+      const project = projects.find((p) => p.id === projectId);
+      if (!project) fail(`Project ${projectId} is not in this orchestrator's scope`);
+      return githubRead(this.db, project!, name, args);
+    }
+
+    if (name === 'card_from_issue') {
+      const input = z
+        .object({
+          projectId: z.number().int().positive(),
+          number: z.number().int().positive(),
+          status: z.enum(CARD_STATUSES).default('todo'),
+        })
+        .strict()
+        .parse(args);
+      const project = projects.find((p) => p.id === input.projectId);
+      if (!project) fail(`Project ${input.projectId} is not in this orchestrator's scope`);
+      const detail = (await githubRead(this.db, project!, 'get_issue', {
+        number: input.number,
+      })) as { title: string; url: string; body: string };
+      const existing = listCards(this.db, input.projectId).find((c) => c.issueUrl === detail.url);
+      if (existing) fail(`${existing.key} already tracks issue #${input.number}`);
+      const created = insertCard(this.db, input.projectId, {
+        title: detail.title.slice(0, 200),
+        description: `GitHub issue #${input.number}: ${detail.url}
+
+${detail.body.slice(0, 3000)}`,
+        status: input.status,
+        issueUrl: detail.url,
+      });
+      audit(created.id, 'card_from_issue', input);
+      this.record(
+        orchestratorId,
+        'created',
+        `${created.key}: ${created.title} (issue #${input.number}, chat)`,
+        created.id,
+      );
+      return brief(created);
     }
 
     if (name === 'git') {

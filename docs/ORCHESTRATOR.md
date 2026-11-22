@@ -102,6 +102,11 @@ are limited to the orchestrator's projects at call time:
 - `list_cards`, `get_card`: the board; a card's live workers, recent runs and agent activity.
 - `update_card`: move a card and/or append an "Orchestrator note" (audited).
 - `create_card`: in a project in scope.
+- `list_issues`, `get_issue`, `list_pull_requests` (PM-1112): read-only GitHub issues and pull requests of a
+  project in scope, as the project's gh account. `card_from_issue` puts an issue on the board as a card
+  linked by its `issueUrl` (one card per issue). Commenting, closing or merging goes through `git` (gh),
+  which needs Git on its own. CLI sessions and runs get the same three read tools for their own project
+  in the board tools (`server/githubWork.ts`).
 - `dispatch_worker`: a one-time run on a card, with the card's situation context plus the
   chat's instructions. Refused at the orchestrator's total or per-project worker limit, on a card that
   already has a live worker, or with a provider the orchestrator doesn't use.
