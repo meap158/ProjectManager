@@ -85,7 +85,9 @@ So "path prefix plus sandbox" cannot be made native. A real origin served from t
 **Status.** Implemented in `server/previewOrigin.ts` with hooks in `server/remote.ts`, `server/app.ts`
 (`POST /api/preview-origin`) and `ProjectPreview.tsx`; the stream is the automatic fallback. Verified:
 unit and gate tests (leases, cookies, proxy, WebSocket upgrade, origin checks, probe) and the edge
-answering on all five ports. **Not yet verified:** a signed-in request on an alternate port through
+answering on all five ports, and a real Vite dev server (this repo's client, 2026-11-22) behind
+the proxy with the public Host and Origin: the page, `/@vite/client`, root-absolute module imports and
+the HMR WebSocket (101, `vite-hmr`) all worked. **Not yet verified:** a signed-in request on an alternate port through
 the real tunnel (it needs the authenticator code, so only the owner can run it; see the Owner desk),
 that cloudflared forwards the `Host` header with its port, and a real Vite or Next app over it. If
 the port is dropped or blocked on a viewer's network, the client's probe fails and the stream is used.
