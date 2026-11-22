@@ -240,73 +240,154 @@ export function proxyPreviewOrigin(
     return;
   }
   const pageLoad = req.method === 'GET' && /text\/html/i.test(String(req.headers.accept ?? ''));
-  const headers = appRequestHeaders(req.headers, origin, appPort);
-  if (pageLoad) headers['accept-encoding'] = 'identity';
-  const upstream = http.request(
-    {
-      host: '127.0.0.1',
-      port: appPort,
-      method: req.method,
-      path: req.url ?? '/',
-      headers,
-      timeout: TIMEOUT_MS,
-    },
-    (appRes) => {
-      const out: http.OutgoingHttpHeaders = {};
-      for (const [name, value] of Object.entries(appRes.headers)) {
-        const key = name.toLowerCase();
-        if (
-          value === undefined ||
-          key === 'x-frame-options' ||
-          key === 'content-security-policy' ||
-          key === 'set-cookie' ||
-          key === 'location'
-        )
-          continue;
-        out[key] = value;
-      }
-      const cookies = (appRes.headers['set-cookie'] ?? [])
-        .map((c) => scopeSetCookie(c, appPort))
-        .filter((c): c is string => c !== null);
-      if (cookies.length) out['set-cookie'] = cookies;
-      const rawLocation = appRes.headers.location;
-      const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
-      if (location) {
-        const rewritten = rewriteAppLocation(location, appPort);
-        if (!rewritten) {
-          appRes.resume();
-          fail(res, 403, 'The page redirected somewhere other than itself');
-          return;
+  const requestUrl = req.url ?? '/';
+  let current: http.ClientRequest | null = null;
+  let piped = false;
+  res.on('close', () => current?.destroy());
+
+  const openUpstream = (upstreamHost: string, hopsLeft: number): void => {
+    const headers = appRequestHeaders(req.headers, origin, appPort);
+    headers.host = upstreamHost;
+    if (upstreamHost !== `localhost:${appPort}`) {
+      // The app asked to be called by another name of this machine: Origin and Referer follow it.
+      for (const key of ['origin', 'referer'] as const) {
+        const value = headers[key];
+        const from = `http://localhost:${appPort}`;
+        if (typeof value === 'string' && value.startsWith(from)) {
+          headers[key] = `http://${upstreamHost}${value.slice(from.length)}`;
         }
-        out.location = rewritten;
       }
-      const html =
-        pageLoad &&
-        /^text\/html\b/i.test(String(appRes.headers['content-type'] ?? '')) &&
-        !appRes.headers['content-encoding'];
-      let csp = withFrameAncestors(
-        appRes.headers['content-security-policy'] as string | undefined,
-        parent,
-      );
-      let nonce: string | null = null;
-      if (html) ({ csp, nonce } = pickerCsp(csp, () => randomBytes(18).toString('base64url')));
-      out['content-security-policy'] = csp;
-      // Not "cookies": that would also clear the gate's session and the Access cookie.
-      if (html && takeFresh()) out['clear-site-data'] = '"cache", "storage"';
-      if (html) delete out['content-length'];
-      res.writeHead(appRes.statusCode ?? 502, appRes.statusMessage, out);
-      if (html) streamWithPicker(appRes, res, pickerTag(nonce));
-      else appRes.pipe(res);
-      appRes.on('error', () => res.destroy());
-    },
-  );
-  res.on('close', () => upstream.destroy());
-  upstream.on('timeout', () => {
-    upstream.destroy();
-    fail(res, 504, `Nothing answered on port ${appPort} in time`);
-  });
-  upstream.on('error', () => fail(res, 502, `Nothing is listening on port ${appPort}`));
-  req.pipe(upstream);
+    }
+    if (pageLoad) headers['accept-encoding'] = 'identity';
+    let abandoned = false;
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port: appPort,
+        method: req.method,
+        path: requestUrl,
+        headers,
+        timeout: TIMEOUT_MS,
+      },
+      (appRes) => {
+        // Many dev servers send "localhost" to "127.0.0.1" (or back), keeping the path. Handed to the
+        // browser that is the same preview URL again, an endless redirect, so follow it here.
+        const rawNext = appRes.headers.location;
+        const nextLocation = Array.isArray(rawNext) ? rawNext[0] : rawNext;
+        const nextHost =
+          nextLocation &&
+          REDIRECT_STATUS.has(appRes.statusCode ?? 0) &&
+          (req.method === 'GET' || req.method === 'HEAD')
+            ? renamedHost(nextLocation, appPort, upstreamHost, requestUrl)
+            : null;
+        if (nextHost) {
+          abandoned = true;
+          appRes.resume();
+          preferredHost.set(appPort, nextHost); // Later requests start with the name it wants.
+          if (hopsLeft > 0) return openUpstream(nextHost, hopsLeft - 1);
+          return fail(res, 502, 'The page keeps redirecting between names for this computer');
+        }
+        const out: http.OutgoingHttpHeaders = {};
+        for (const [name, value] of Object.entries(appRes.headers)) {
+          const key = name.toLowerCase();
+          if (
+            value === undefined ||
+            key === 'x-frame-options' ||
+            key === 'content-security-policy' ||
+            key === 'set-cookie' ||
+            key === 'location'
+          )
+            continue;
+          out[key] = value;
+        }
+        const cookies = (appRes.headers['set-cookie'] ?? [])
+          .map((c) => scopeSetCookie(c, appPort))
+          .filter((c): c is string => c !== null);
+        if (cookies.length) out['set-cookie'] = cookies;
+        const rawLocation = appRes.headers.location;
+        const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+        if (location) {
+          const rewritten = rewriteAppLocation(location, appPort);
+          if (!rewritten) {
+            appRes.resume();
+            fail(res, 403, 'The page redirected somewhere other than itself');
+            return;
+          }
+          out.location = rewritten;
+        }
+        const html =
+          pageLoad &&
+          /^text\/html\b/i.test(String(appRes.headers['content-type'] ?? '')) &&
+          !appRes.headers['content-encoding'];
+        let csp = withFrameAncestors(
+          appRes.headers['content-security-policy'] as string | undefined,
+          parent,
+        );
+        let nonce: string | null = null;
+        if (html) ({ csp, nonce } = pickerCsp(csp, () => randomBytes(18).toString('base64url')));
+        out['content-security-policy'] = csp;
+        // Not "cookies": that would also clear the gate's session and the Access cookie.
+        if (html && takeFresh()) out['clear-site-data'] = '"cache", "storage"';
+        if (html) delete out['content-length'];
+        res.writeHead(appRes.statusCode ?? 502, appRes.statusMessage, out);
+        if (html) streamWithPicker(appRes, res, pickerTag(nonce));
+        else appRes.pipe(res);
+        appRes.on('error', () => res.destroy());
+      },
+    );
+    current = upstream;
+    upstream.on('timeout', () => {
+      if (abandoned) return;
+      upstream.destroy();
+      fail(res, 504, `Nothing answered on port ${appPort} in time`);
+    });
+    upstream.on('error', () => {
+      if (abandoned) return;
+      fail(res, 502, `Nothing is listening on port ${appPort}`);
+    });
+    // A followed hop is a GET or HEAD with no body, so it is sent on its own.
+    if (!piped) {
+      piped = true;
+      req.pipe(upstream);
+    } else upstream.end();
+  };
+  openUpstream(preferredHost.get(appPort) ?? `localhost:${appPort}`, MAX_HOST_FOLLOWS);
+}
+
+/** The name of this machine an app redirected to, so its next requests need no extra hop. */
+const preferredHost = new Map<number, string>();
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+const MAX_HOST_FOLLOWS = 2;
+
+/**
+ * A redirect that only renames this machine (localhost, 127.0.0.1, ::1), keeping the same path:
+ * the Host to retry with, or null. Anything else is left for the caller to rewrite or refuse.
+ */
+export function renamedHost(
+  location: string,
+  port: number,
+  sentHost: string,
+  requestUrl: string,
+): string | null {
+  if (location.startsWith('//') || location.startsWith('/')) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(location)) return null;
+  let url: URL;
+  try {
+    url = new URL(location);
+  } catch {
+    return null;
+  }
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  if (url.protocol !== 'http:' || !loopback || Number(url.port || 80) !== port) return null;
+  const asked = requestUrl.startsWith('/') ? requestUrl : `/${requestUrl}`;
+  if (`${url.pathname}${url.search}` !== asked) return null;
+  const sent = sentHost
+    .replace(/:\d+$/, '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (sent === hostname) return null;
+  return `${hostname === '::1' ? '[::1]' : hostname}:${port}`;
 }
 
 function refuse(socket: Duplex, status: number, text: string) {

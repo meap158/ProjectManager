@@ -213,6 +213,36 @@ describe('proxyPreviewOrigin', () => {
     expect(second.headers['clear-site-data']).toBeUndefined();
   });
 
+  it('follows an app that only renames this machine, instead of looping the browser', async () => {
+    const hosts: string[] = [];
+    const { appPort, front } = await start((req, res) => {
+      hosts.push(String(req.headers.host));
+      if (String(req.headers.host).startsWith('localhost:')) {
+        res.writeHead(307, { location: `http://127.0.0.1:${req.socket.localPort}${req.url}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('canonical');
+    });
+    const first = await call(front, { headers: { host: 'pm.example.com:8443' } });
+    expect(first.status).toBe(200);
+    expect(first.body).toBe('canonical');
+    expect(hosts).toEqual([`localhost:${appPort}`, `127.0.0.1:${appPort}`]);
+    // The app's preferred name is remembered: the next request needs no extra hop.
+    hosts.length = 0;
+    await call(front, { headers: { host: 'pm.example.com:8443' } });
+    expect(hosts).toEqual([`127.0.0.1:${appPort}`]);
+  });
+
+  it('still refuses a redirect to a different path on a renamed machine', async () => {
+    const { front } = await start((_req, res) => {
+      res.writeHead(302, { location: 'http://example.org/' });
+      res.end();
+    });
+    expect((await call(front, { headers: { host: 'pm.example.com:8443' } })).status).toBe(403);
+  });
+
   it('refuses a redirect off the app', async () => {
     const { front } = await start((_req, res) => {
       res.writeHead(302, { location: 'https://evil.example/' });
