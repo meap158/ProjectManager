@@ -222,6 +222,40 @@ describe.skipIf(!ip)('LAN access', () => {
     // The marker reaches the API (rawHeaders): a LAN device can't see the code or sign others out.
     expect((await get('/api/lan')).status).toBe(403);
   });
+
+  it('leases a native preview origin on the host the device used (PM-1110)', async () => {
+    const env = await setup(47_480);
+    env.useApp();
+    const cookie = cookieOf(await env.signIn(env.lan.status().code!));
+    const lease = (headers: Record<string, string>) =>
+      send(
+        env.port,
+        'POST',
+        '/api/preview-origin',
+        {
+          host: env.host,
+          'content-type': 'application/json',
+          origin: `http://${env.host}`,
+          ...headers,
+        },
+        JSON.stringify({ port: 3999 }),
+      );
+    const unsigned = await lease({});
+    expect(unsigned.status).toBe(401);
+    const reply = await lease({ cookie });
+    const { origin } = JSON.parse(reply.body) as { origin: string | null };
+    expect(origin).toMatch(new RegExp(`^http://${ip}:\\d+$`));
+    expect(Number(new URL(origin!).port)).not.toBe(env.port);
+    // This app's own ports are never a target.
+    const own = await send(
+      env.port,
+      'POST',
+      '/api/preview-origin',
+      { host: env.host, cookie, 'content-type': 'application/json' },
+      JSON.stringify({ port: env.port }),
+    );
+    expect(own.status).toBe(403);
+  });
 });
 
 describe('codes', () => {

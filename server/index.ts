@@ -14,6 +14,7 @@ import { LAN_HEADER, LanAccess } from './lan.js';
 import { LanBundle, viteBuilder } from './lanBundle.js';
 import { handlePreviewUpgrade, previewHostPort, proxyPreviewHost } from './previewHost.js';
 import { RemoteAccess, viaCloudflare } from './remote.js';
+import { LAN_PREVIEW_PORTS } from './lanPreview.js';
 import { PreviewOrigins } from './previewOrigin.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 
@@ -89,13 +90,13 @@ async function main() {
   // sockets): this computer's loopback listener only. The LAN and remote listeners call `handle`
   // directly, so they never route these hosts and keep the read-only path mode.
   const blockedPorts = () => {
-    const own = new Set<number>([config.port, config.port + 100]);
+    const own = new Set<number>([config.port, config.port + 100, ...LAN_PREVIEW_PORTS]);
     for (const port of [lan.status().port, remote.status().port]) if (port) own.add(port);
     return own;
   };
-  const route = (req: IncomingMessage, res: ServerResponse) => {
   // Native remote previews lease Cloudflare's alternate ports (server/previewOrigin.ts).
   remote.previewOrigins = new PreviewOrigins(blockedPorts);
+  const route = (req: IncomingMessage, res: ServerResponse) => {
     // The tunnel may point at this port: the public hostname goes through the remote gate (Access
     // token, email allowlist, authenticator code) and only then reaches the app. Anything else that
     // carries Cloudflare's headers had its Host rewritten and is refused rather than trusted as local.

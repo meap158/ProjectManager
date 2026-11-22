@@ -252,3 +252,24 @@ describe('proxyPreviewOrigin', () => {
     expect(r.status).toBe(403);
   });
 });
+
+describe('cookies on a plain-HTTP origin (the LAN)', () => {
+  it('never lets the LAN device token reach an app, in or out', () => {
+    expect(scopeRequestCookies('pm_lan=secret; theme=dark', 3000)).toBe('theme=dark');
+    expect(scopeSetCookie('pm_lan=x; Path=/', 3000)).toBeNull();
+  });
+
+  it('drops Secure and turns SameSite=None into Lax, which a plain origin can hold', () => {
+    expect(scopeSetCookie('sid=1; Secure; HttpOnly; SameSite=None; Path=/', 3000, true)).toBe(
+      'pm3000.sid=1; HttpOnly; SameSite=Lax; Path=/',
+    );
+    expect(scopeSetCookie('sid=1; Secure; SameSite=None', 3000)).toContain('Secure');
+  });
+
+  it('renames readable __Host- cookies, which a plain origin refuses, and maps them back', () => {
+    expect(scopeSetCookie('__Host-csrf=1; Secure; Path=/', 3000, true)).toBe(
+      'pmx.__Host-csrf=1; Path=/',
+    );
+    expect(scopeRequestCookies('pmx.__Host-csrf=1; a=2', 3000, true)).toBe('__Host-csrf=1; a=2');
+  });
+});

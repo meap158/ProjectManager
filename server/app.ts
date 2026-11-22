@@ -31,7 +31,8 @@ import type {
   RemoteStatus,
   ShortcutOverrides,
 } from '../shared/types.js';
-import { LAN_HEADER } from './lan.js';
+import { LAN_HEADER, LAN_HOST_HEADER } from './lan.js';
+import { LAN_PREVIEW_PORTS } from './lanPreview.js';
 import { openEntry, renameEntry } from './projectFileActions.js';
 import {
   DEFAULT_FOLDER_LIMIT,
@@ -194,6 +195,8 @@ export function createApp(
       setEnabled(enabled: boolean): Promise<LanStatus>;
       newCode(): LanStatus;
       signOut(id?: string): LanStatus;
+      /** Native preview origin for a signed-in device (PM-1110); null when none is free. */
+      leasePreview?(appPort: number, hostHeader: string): Promise<string | null>;
     };
     /** Opt-in Cloudflare Tunnel listener control (server/remote.ts); absent in tests. */
     remote?: {
@@ -265,7 +268,7 @@ export function createApp(
   // computer's loopback. This app's own ports are refused so the proxy can't loop into the API.
   const previewHandler = async (c: Context) => {
     const hostPort = Number(/:(\d+)$/.exec(c.req.header('host') ?? '')?.[1]);
-    const blocked = new Set<number>([config.port, config.port + 100]);
+    const blocked = new Set<number>([config.port, config.port + 100, ...LAN_PREVIEW_PORTS]);
     for (const own of [hostPort, options.lan?.status().port, options.remote?.status().port]) {
       if (own) blocked.add(own);
     }
@@ -427,11 +430,18 @@ export function createApp(
   app.post('/preview-origin', async (c) => {
     const body = (await c.req.json().catch(() => null)) as { port?: unknown } | null;
     const port = typeof body?.port === 'number' ? body.port : NaN;
-    if (!c.req.header(REMOTE_HEADER) || !options.remote?.leasePreview) {
-      return c.json({ origin: null });
+    // A tunnel request carries both markers, so the remote one is checked first.
+    if (c.req.header(REMOTE_HEADER)) {
+      if (!options.remote?.leasePreview) return c.json({ origin: null });
+      parsePreviewPort(String(port), ownPorts()); // A PreviewError is answered with its status.
+      return c.json({ origin: options.remote.leasePreview(port) });
     }
-    parsePreviewPort(String(port), ownPorts()); // A PreviewError is answered with its status.
-    return c.json({ origin: options.remote.leasePreview(port) });
+    if (c.req.header(LAN_HEADER) && options.lan?.leasePreview) {
+      parsePreviewPort(String(port), ownPorts());
+      const host = c.req.header(LAN_HOST_HEADER) ?? '';
+      return c.json({ origin: await options.lan.leasePreview(port, host) });
+    }
+    return c.json({ origin: null });
   });
   app.get('/preview/:port', previewHandler);
   app.get('/preview/:port/*', previewHandler);

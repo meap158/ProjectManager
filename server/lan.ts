@@ -4,6 +4,7 @@ import os from 'node:os';
 import type { LanDevice, LanStatus } from '../shared/types.js';
 import type { Db } from './db.js';
 import { gzipResponse } from './lanCompress.js';
+import { LanPreviews } from './lanPreview.js';
 import { getSetting, setSetting } from './store.js';
 
 // Opt-in LAN access. ProjectManager can read any folder and run agent CLIs, so the loopback
@@ -29,6 +30,8 @@ const SETTINGS_KEY = 'lan_access';
 const COOKIE = 'pm_lan';
 const PAIR_PATH = '/__pm/sign-in';
 export const LAN_HEADER = 'x-pm-lan';
+/** The Host a LAN device used, kept for the API after the gate rewrites Host to localhost. */
+export const LAN_HOST_HEADER = 'x-pm-lan-host';
 /**
  * The remote listener's marker (remote.ts re-exports it; defined here because remote.ts imports
  * this module). Requests through the tunnel carry both markers. The LAN listener strips it too: a
@@ -52,6 +55,8 @@ interface LanSettings {
   devices: StoredDevice[];
   /** The last port the listener used: tried first so a device's saved address keeps working. */
   port?: number;
+  /** Native Preview: the listener port each previewed app keeps (app port to port). */
+  previewPorts?: Record<string, number>;
 }
 
 /** Virtual adapters that are not "the network" (after AdRelay's lan-access.mjs). */
@@ -228,12 +233,29 @@ export class LanAccess {
     private appPort: number | null = null,
   ) {}
 
+  /** Native Preview listeners for signed-in devices (server/lanPreview.ts). */
+  readonly previews = new LanPreviews({
+    blocked: () => new Set([this.port ?? 0, this.appPort ?? 0, this.basePort].filter(Boolean)),
+    hostAllowed: (host) => allowedHosts().has(host),
+    signedIn: (req) => this.signedInDevice(req) !== null,
+    bindHosts: () => (this.boundIps.length > 0 ? this.boundIps : [this.bindHost]),
+    parentPort: () => this.port,
+    load: () => this.settings().previewPorts ?? {},
+    save: (previewPorts) => this.save({ ...this.settings(), previewPorts }),
+  });
+
+  /** The origin a signed-in device should load an app from (PM-1110); null when none is free. */
+  leasePreview(appPort: number, hostHeader: string): Promise<string | null> {
+    return this.previews.lease(appPort, hostHeader);
+  }
+
   private settings(): LanSettings {
     const saved = getSetting<Partial<LanSettings>>(this.db, SETTINGS_KEY);
     return {
       enabled: saved?.enabled ?? false,
       devices: saved?.devices ?? [],
       ...(saved?.port ? { port: saved.port } : {}),
+      ...(saved?.previewPorts ? { previewPorts: saved.previewPorts } : {}),
     };
   }
 
@@ -306,6 +328,7 @@ export class LanAccess {
     this.boundIps = [];
     this.port = null;
     this.pairing = null;
+    this.previews.stop();
     if (this.addressWatch) clearInterval(this.addressWatch);
     this.addressWatch = null;
     await Promise.all(
@@ -436,6 +459,7 @@ export class LanAccess {
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('referrer-policy', 'no-referrer');
     // Signed in: handle like a local request, but marked as coming from the LAN.
+    setHeader(req, LAN_HOST_HEADER, rawHost);
     setHeader(req, 'host', new URL(this.localOrigin()).host);
     setHeader(req, LAN_HEADER, '1');
     // Pages, scripts and styles go out gzipped (the API compresses its own JSON and streams).
@@ -506,6 +530,7 @@ export class LanAccess {
     const server = createServer((req, res) => {
       // Never trust a client-sent marker, the remote one included.
       setHeader(req, LAN_HEADER, null);
+      setHeader(req, LAN_HOST_HEADER, null);
       setHeader(req, REMOTE_HEADER, null);
       this.gate(req, res).catch((e: Error) => {
         console.error('[lan]', e.message);

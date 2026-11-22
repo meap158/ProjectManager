@@ -139,8 +139,11 @@ Risks to design for, because the origin is same-site, not cross-site:
   clicks and typing, so the capability is not new), and accepting an upgrade only from the
   preview's own origin.
 
-LAN gets the same design with no uncertainty: this machine's own LAN address on a dedicated
-port per preview is a separate origin with no setup at all. LAN can be built first.
+LAN gets the same design (BUILT, `server/lanPreview.ts`): this machine's own LAN address on a
+dedicated port per preview is a separate origin with no setup at all. The differences from remote:
+plain HTTP (no Secure cookies, no `Clear-Site-Data`, not a secure context, so service workers and
+`crypto.subtle` are missing there) and cookies that ignore ports, so the device token is stripped
+before the app sees a request. Not yet checked on a phone (Owner desk DT-012).
 
 ## Alternative B: DOM mirroring (rrweb-style)
 

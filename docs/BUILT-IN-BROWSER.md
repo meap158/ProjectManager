@@ -40,7 +40,16 @@ two in this order: native on an alternate port, then the stream.
    port gets the stream instead of a blank frame; targets are 127.0.0.1 only on
    1024+ ports that are not this app's. Limits: five previews at a time (leases lapse after 30
    idle minutes), and an app that hard-codes `localhost:<port>` for its own API calls still needs
-   the stream. LAN devices do not get this mode yet.
+   the stream.
+   **LAN devices** get the same mode (`server/lanPreview.ts`) at `http://<LAN address>:<port>`,
+   with the port from 44180-44199. One listener per app opens when the device asks and closes after
+   30 idle minutes; the app keeps its port (saved in the LAN settings) so its storage stays its own.
+   Each request needs the signed-in device's cookie (401 as plain text otherwise; cookies ignore
+   ports, so the browser sends it, and it is stripped before the app sees it), this computer's own
+   Host with the listener's port, and the preview's own Origin on a write. On plain HTTP the proxy
+   drops `Secure`, turns `SameSite=None` into `Lax` and renames readable `__Host-`/`__Secure-`
+   cookies, or app sign-ins would silently fail. Plain HTTP is not a secure context, so an app that
+   needs service workers, `crypto.subtle`, the clipboard API or the camera is better in the stream.
 
 1. **Its own origin (this computer).** Opened on `localhost`, `127.0.0.1` or `[::1]`, the frame
    loads `http://p<port>.localhost:<our port>` (`server/previewHost.ts`, routed first in

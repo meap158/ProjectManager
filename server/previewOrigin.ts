@@ -110,11 +110,17 @@ export class PreviewOrigins {
 // ---- Cookies ----------------------------------------------------------------------------------
 
 /** Cookies that belong to the gate or Cloudflare and never reach an app. */
-const RESERVED_COOKIE = /^(__Host-pm_remote$|CF_|__cf|cf_)/;
+const RESERVED_COOKIE = /^(__Host-pm_remote$|pm_lan$|CF_|__cf|cf_)/;
 const SCOPED = /^pm(\d{1,5})\.(.+)$/;
+/** Plain-HTTP origins cannot hold `__Host-`/`__Secure-` cookies, so a readable one is stored under this. */
+const PLAIN_PREFIX = 'pmx.';
 
 /** The Cookie header the app should see: its own cookies, unprefixed, plus unscoped page cookies. */
-export function scopeRequestCookies(header: string | undefined, appPort: number): string | null {
+export function scopeRequestCookies(
+  header: string | undefined,
+  appPort: number,
+  plain = false,
+): string | null {
   const kept: string[] = [];
   for (const part of (header ?? '').split(';')) {
     const pair = part.trim();
@@ -127,24 +133,36 @@ export function scopeRequestCookies(header: string | undefined, appPort: number)
       if (Number(scoped[1]) === appPort) kept.push(`${scoped[2]}${pair.slice(eq)}`);
       continue; // Another app's cookie.
     }
+    if (plain && name.startsWith(PLAIN_PREFIX)) {
+      kept.push(`${name.slice(PLAIN_PREFIX.length)}${pair.slice(eq)}`);
+      continue;
+    }
     kept.push(pair);
   }
   return kept.length ? kept.join('; ') : null;
 }
 
 /** An app's Set-Cookie made host-only and stored under its own prefix. Null: refused. */
-export function scopeSetCookie(value: string, appPort: number): string | null {
+export function scopeSetCookie(value: string, appPort: number, plain = false): string | null {
   const [pair = '', ...attrs] = value.split(';');
   const eq = pair.indexOf('=');
   if (eq <= 0) return null;
   const name = pair.slice(0, eq).trim();
   if (RESERVED_COOKIE.test(name)) return null;
-  const kept = attrs.map((a) => a.trim()).filter((a) => a && !/^domain\s*=/i.test(a));
+  let kept = attrs.map((a) => a.trim()).filter((a) => a && !/^domain\s*=/i.test(a));
+  if (plain) {
+    // A plain-HTTP origin (the LAN) drops Secure cookies and refuses SameSite=None without Secure.
+    // The frame is same-site with its parent, so Lax cookies are still sent.
+    kept = kept
+      .filter((a) => !/^secure$/i.test(a))
+      .map((a) => (/^samesite\s*=\s*none$/i.test(a) ? 'SameSite=Lax' : a));
+  }
   // Only cookies script cannot read are namespaced, so apps never see or overwrite one another's
   // sessions. A readable cookie keeps its real name: CSRF schemes that echo it (Django's
   // csrftoken, XSRF-TOKEN) look it up in document.cookie by that name. It stays host-only.
   const hidden = kept.some((a) => /^httponly$/i.test(a));
-  const stored = hidden ? `pm${appPort}.${name}` : name;
+  const prefixed = plain && /^__(Host|Secure)-/.test(name) ? `${PLAIN_PREFIX}${name}` : name;
+  const stored = hidden ? `pm${appPort}.${name}` : prefixed;
   return [`${stored}${pair.slice(eq)}`, ...kept].join('; ');
 }
 
@@ -186,7 +204,7 @@ function appRequestHeaders(headers: IncomingHttpHeaders, origin: string, appPort
         ? local + value.slice(origin.length)
         : value;
   }
-  const cookie = scopeRequestCookies(headers.cookie, appPort);
+  const cookie = scopeRequestCookies(headers.cookie, appPort, origin.startsWith('http:'));
   if (cookie) out.cookie = cookie;
   out.host = `localhost:${appPort}`;
   return out;
@@ -301,7 +319,7 @@ export function proxyPreviewOrigin(
           out[key] = value;
         }
         const cookies = (appRes.headers['set-cookie'] ?? [])
-          .map((c) => scopeSetCookie(c, appPort))
+          .map((c) => scopeSetCookie(c, appPort, origin.startsWith('http:')))
           .filter((c): c is string => c !== null);
         if (cookies.length) out['set-cookie'] = cookies;
         const rawLocation = appRes.headers.location;
