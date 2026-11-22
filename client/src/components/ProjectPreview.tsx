@@ -32,6 +32,7 @@ import { LoadingMark } from './LoadingMark';
 import { PreviewPickDialog } from './PreviewPickDialog';
 import { PreviewStream, streamPath, type StreamControl } from './PreviewStream';
 import { useShortcut, useShortcutProps, useShortcutTitle } from '../shortcuts';
+import { probeOrigin } from '../lib/probeOrigin';
 import { PreviewMarkup, type Markup } from './PreviewMarkup';
 import { PreviewTabStrip, type StripTab, type TabCommand } from './PreviewTabStrip';
 import {
@@ -396,7 +397,7 @@ export function PreviewWorkspace() {
   // Remote sessions run the app natively on an origin of its own when the server can lease one
   // (PM-1110). 'pending' while asking; null when refused, and then the stream below takes over.
   const [origins, setOrigins] = useState<Record<number, string | null | 'pending'>>({});
-  const originAsked = useRef(new Set<number>());
+  const originAsked = useRef(new Set<string>());
   const nativeOf = (port: number) => {
     const o = origins[port];
     return typeof o === 'string' && o !== 'pending' ? o : null;
@@ -476,24 +477,47 @@ export function PreviewWorkspace() {
       .then((r) => setStreamable(r.available))
       .catch(() => undefined);
   }, []);
-  // Ask once per app port for its native origin; the server answers null off the remote listener.
-  const wantedPorts = state.tabs
-    .map((t) => targetOf(t)?.port)
-    .filter((p): p is number => p !== undefined);
-  const wantedKey = wantedPorts.join(',');
+  // Ask for each open tab's native origin, again after a reload or when this page comes back to
+  // the front (a lease lapses after 30 idle minutes and its port may then serve another app). The
+  // server answers null off the remote listener. A reachability probe guards the answer: a network
+  // that blocks the alternate port gets the stream instead of a blank frame.
+  const [shownAgain, setShownAgain] = useState(0);
+  useEffect(() => {
+    const onShow = () => {
+      if (!document.hidden) setShownAgain((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, []);
+  const wantedKey = state.tabs
+    .map((t) => {
+      const port = targetOf(t)?.port;
+      return port === undefined ? null : `${port}:${t.reloads}`;
+    })
+    .filter((entry): entry is string => entry !== null)
+    .join(',');
   useEffect(() => {
     if (previewFrame({ port: 1024, path: '/' }).ownOrigin) return;
-    for (const port of wantedKey ? wantedKey.split(',').map(Number) : []) {
-      if (originAsked.current.has(port)) continue;
-      originAsked.current.add(port);
-      setOrigins((prev) => ({ ...prev, [port]: 'pending' }));
+    for (const entry of wantedKey ? wantedKey.split(',') : []) {
+      const [port = 0] = entry.split(':').map(Number);
+      const key = `${entry}:${shownAgain}`;
+      if (originAsked.current.has(key)) continue;
+      originAsked.current.add(key);
+      setOrigins((prev) => (prev[port] === undefined ? { ...prev, [port]: 'pending' } : prev));
       void api
         .previewOrigin(port)
-        .then((r) => r.origin)
+        .then((r) => (r.origin ? probeOrigin(r.origin).then((ok) => (ok ? r.origin : null)) : null))
         .catch(() => null)
-        .then((origin) => setOrigins((prev) => ({ ...prev, [port]: origin })));
+        .then((origin) =>
+          setOrigins((prev) => {
+            const current = prev[port];
+            // A refusal never takes a working native preview away mid-session.
+            const keep = typeof current === 'string' && current !== 'pending' ? current : null;
+            return { ...prev, [port]: origin ?? keep };
+          }),
+        );
     }
-  }, [wantedKey]);
+  }, [wantedKey, shownAgain]);
   useEffect(() => {
     void api
       .previewLaunches()

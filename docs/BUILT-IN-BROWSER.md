@@ -31,8 +31,13 @@ two in this order: native on an alternate port, then the stream.
    every request and every upgrade passes the remote gate first (Host, Access token, email
    allowlist, authenticator-code session); an unleased alt port answers 404 and is never the app's
    own API; each port is its own origin; a write on a preview must name that preview's origin;
-   the gate's and Cloudflare's cookies never reach the app; each app's cookies are stored as
-   `pm<port>.<name>` so apps never see or overwrite one another's; targets are 127.0.0.1 only on
+   the gate's and Cloudflare's cookies never reach the app; each app's HttpOnly cookies are stored
+   as `pm<port>.<name>` so apps never see or overwrite one another's sessions (readable cookies keep
+   their name, because double-submit CSRF schemes read them by it); a port that changes owner sends
+   `Clear-Site-Data: "cache", "storage"` once, so a previous app's storage and service workers do
+   not leak into the next; the main origin refuses `Sec-Fetch-Site: same-site` requests; and the
+   client loads `/__pm/probe.gif` from the origin first (4 s limit), so a network that blocks the
+   port gets the stream instead of a blank frame; targets are 127.0.0.1 only on
    1024+ ports that are not this app's. Limits: five previews at a time (leases lapse after 30
    idle minutes), and an app that hard-codes `localhost:<port>` for its own API calls still needs
    the stream. LAN devices do not get this mode yet.

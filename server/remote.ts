@@ -336,6 +336,11 @@ export class RemoteAccess {
     const alt = altPortOf(req.headers.host);
     const ownOrigin =
       alt === null ? `https://${s.config.hostname}` : `https://${s.config.hostname}:${alt}`;
+    // Previewed apps run arbitrary dependencies and are same-site with this app. This app's own
+    // requests are same-origin or user-initiated, never "same-site", so refuse that outright.
+    if (alt === null && req.headers['sec-fetch-site'] === 'same-site') {
+      return this.deny(res, 403, 'Forbidden site');
+    }
     const origin = req.headers.origin;
     if (req.method !== 'GET' && req.method !== 'HEAD' && origin && origin !== ownOrigin) {
       return this.deny(res, 403, 'Forbidden origin');
@@ -433,7 +438,9 @@ export class RemoteAccess {
       // A leased alternate port is a previewed app, never this app's own surface.
       const appPort = this.previewOrigins?.appFor(alt) ?? null;
       if (appPort === null) return this.deny(res, 404, 'No preview is open on this port');
-      proxyPreviewOrigin(req, res, appPort, ownOrigin, `https://${s.config.hostname}`);
+      proxyPreviewOrigin(req, res, appPort, ownOrigin, `https://${s.config.hostname}`, () =>
+        Boolean(this.previewOrigins?.takeFresh(alt)),
+      );
       return;
     }
     res.setHeader('x-frame-options', 'DENY');

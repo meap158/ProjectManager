@@ -29,6 +29,9 @@ import { PICKER_JS, PICKER_PATH, injectPicker, pickerCsp, pickerTag } from './pr
 
 /** Alternate HTTPS ports Cloudflare proxies for a hostname. One preview each. */
 export const ALT_PORTS: readonly number[] = [8443, 2053, 2083, 2087, 2096];
+/** A reserved path the proxy answers itself with a 1x1 image (see proxyPreviewOrigin). */
+export const PROBE_PATH = '/__pm/probe.gif';
+const PROBE_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const IDLE_MS = 30 * 60_000;
 const TIMEOUT_MS = 30_000;
 const MAX_SOCKETS = 64;
@@ -47,6 +50,9 @@ export function altPortOf(hostHeader: string | undefined): number | null {
 /** Which alt ports are in use, and by which app. Leases lapse after 30 minutes without traffic. */
 export class PreviewOrigins {
   private leases = new Map<number, { app: number; used: number }>();
+  /** The app each alt port served last, kept after a lease lapses. */
+  private owners = new Map<number, number>();
+  private dirty = new Set<number>();
 
   constructor(
     private blocked: () => ReadonlySet<number>,
@@ -69,10 +75,22 @@ export class PreviewOrigins {
         return alt;
       }
     }
-    const free = ALT_PORTS.find((alt) => !this.leases.has(alt));
+    // Sticky: the port this app used last, if free, so its storage and service worker stay its own.
+    const open = ALT_PORTS.filter((alt) => !this.leases.has(alt));
+    const free = open.find((alt) => this.owners.get(alt) === app) ?? open[0];
     if (free === undefined) return null;
+    // A port that served another app still holds that app's storage, cache and service workers in
+    // the viewer's browser: the first page load under the new owner clears them.
+    const previous = this.owners.get(free);
+    if (previous !== undefined && previous !== app) this.dirty.add(free);
+    this.owners.set(free, app);
     this.leases.set(free, { app, used: this.now() });
     return free;
+  }
+
+  /** True once after a port changed owner: the page load that follows should clear stale storage. */
+  takeFresh(alt: number): boolean {
+    return this.dirty.delete(alt);
   }
 
   /** The app behind an alt port, or null when it is not leased. Counts as use. */
@@ -122,7 +140,12 @@ export function scopeSetCookie(value: string, appPort: number): string | null {
   const name = pair.slice(0, eq).trim();
   if (RESERVED_COOKIE.test(name)) return null;
   const kept = attrs.map((a) => a.trim()).filter((a) => a && !/^domain\s*=/i.test(a));
-  return [`pm${appPort}.${name}${pair.slice(eq)}`, ...kept].join('; ');
+  // Only cookies script cannot read are namespaced, so apps never see or overwrite one another's
+  // sessions. A readable cookie keeps its real name: CSRF schemes that echo it (Django's
+  // csrftoken, XSRF-TOKEN) look it up in document.cookie by that name. It stays host-only.
+  const hidden = kept.some((a) => /^httponly$/i.test(a));
+  const stored = hidden ? `pm${appPort}.${name}` : name;
+  return [`${stored}${pair.slice(eq)}`, ...kept].join('; ');
 }
 
 // ---- Proxy ------------------------------------------------------------------------------------
@@ -191,7 +214,22 @@ export function proxyPreviewOrigin(
   appPort: number,
   origin: string,
   parent: string,
+  /** Called once per HTML page load; true when stale storage from another app must be cleared. */
+  takeFresh: () => boolean = () => false,
 ): void {
+  // Reachability probe: the viewer's browser loads this before showing the preview, so a network
+  // that blocks the port, or a tunnel that dropped it, falls back to the stream. Answered here,
+  // never by the app, so only a working native origin can return it.
+  if (req.method === 'GET' && req.url?.split('?')[0] === PROBE_PATH) {
+    res.writeHead(200, {
+      'content-type': 'image/gif',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': parent,
+      'cross-origin-resource-policy': 'cross-origin',
+    });
+    res.end(PROBE_GIF);
+    return;
+  }
   if (req.method === 'GET' && req.url === PICKER_PATH) {
     res.writeHead(200, {
       'content-type': 'text/javascript; charset=utf-8',
@@ -253,6 +291,8 @@ export function proxyPreviewOrigin(
       let nonce: string | null = null;
       if (html) ({ csp, nonce } = pickerCsp(csp, () => randomBytes(18).toString('base64url')));
       out['content-security-policy'] = csp;
+      // Not "cookies": that would also clear the gate's session and the Access cookie.
+      if (html && takeFresh()) out['clear-site-data'] = '"cache", "storage"';
       if (html) delete out['content-length'];
       res.writeHead(appRes.statusCode ?? 502, appRes.statusMessage, out);
       if (html) streamWithPicker(appRes, res, pickerTag(nonce));

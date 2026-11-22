@@ -147,6 +147,27 @@ describe('previewFrame', () => {
     ).toBe(false);
   });
 
+  it('loads a remote native origin from its root, as its own origin (PM-1110)', () => {
+    const frame = previewFrame(
+      target,
+      { protocol: 'https:', hostname: 'pm.example.com', port: '' },
+      'https://pm.example.com:8443',
+    );
+    expect(frame.src).toBe('https://pm.example.com:8443/docs?x=1');
+    expect(frame.ownOrigin).toBe(true);
+    expect(frame.sandbox).toContain('allow-same-origin');
+  });
+
+  it('without a native origin a remote viewer is not given one (stream or path mode)', () => {
+    const frame = previewFrame(
+      target,
+      { protocol: 'https:', hostname: 'pm.example.com', port: '' },
+      null,
+    );
+    expect(frame.ownOrigin).toBe(false);
+    expect(frame.sandbox).not.toContain('allow-same-origin');
+  });
+
   it('omits the port when this app is served on a default one', () => {
     expect(
       previewFrame(

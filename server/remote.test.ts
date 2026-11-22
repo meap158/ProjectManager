@@ -452,3 +452,24 @@ describe('native preview live-reload socket (PM-1110)', () => {
     app.close();
   });
 });
+
+describe('same-site requests to the app itself (PM-1110)', () => {
+  it('refuses a request on the main origin that a previewed page made', async () => {
+    const t = await setup();
+    const cookie = await t.signedIn();
+    const same = await send(
+      t.port,
+      'GET',
+      '/api/projects',
+      t.headers({ cookie, 'sec-fetch-site': 'same-site' }),
+    );
+    expect(same.status).toBe(403);
+    const own = await send(
+      t.port,
+      'GET',
+      '/api/projects',
+      t.headers({ cookie, 'sec-fetch-site': 'same-origin' }),
+    );
+    expect(own.status).toBe(200);
+  });
+});

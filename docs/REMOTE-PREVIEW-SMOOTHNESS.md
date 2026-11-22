@@ -56,12 +56,12 @@ For the page to run in the viewer's browser it needs an origin, and that origin 
 app's (a framed page on the app origin could ride the signed-in session into the API). With one
 public hostname and no setup there are only a few answers:
 
-| Origin source                              | Verdict                                                                                                                                                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Opaque origin (sandbox, no same-origin)    | Isolated for free but **already tried and abandoned** (see below).                                                                                                                                     |
-| Same origin (Service Worker, path rewrite) | **Rejected.** Breaks the isolation rule: the page's script could call this app's API with the session cookie.                                                                                          |
-| Another hostname                           | Needs DNS. Excluded by the owner. Quick tunnels (`trycloudflare.com`) also skip Access, the email allowlist and the authenticator code, so they are out as well.                                       |
-| **Another port on the same hostname**      | Same host, different origin, no DNS. Cloudflare proxies HTTPS on a short list of alternate ports (8443, 2053, 2083, 2087, 2096). **Untested here** (needs the owner's public host); see Alternative A. |
+| Origin source                              | Verdict                                                                                                                                                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Opaque origin (sandbox, no same-origin)    | Isolated for free but **already tried and abandoned** (see below).                                                                                                                                                             |
+| Same origin (Service Worker, path rewrite) | **Rejected.** Breaks the isolation rule: the page's script could call this app's API with the session cookie.                                                                                                                  |
+| Another hostname                           | Needs DNS. Excluded by the owner. Quick tunnels (`trycloudflare.com`) also skip Access, the email allowlist and the authenticator code, so they are out as well.                                                               |
+| **Another port on the same hostname**      | Same host, different origin, no DNS. Cloudflare proxies HTTPS on a short list of alternate ports (8443, 2053, 2083, 2087, 2096). Edge confirmed on all five; the full path is awaiting a real-device check. See Alternative A. |
 
 ### Why the old path mode is dead, not just limited (PM-693)
 
@@ -80,7 +80,15 @@ requests anyway). Beyond that, any opaque-origin design also has:
 
 So "path prefix plus sandbox" cannot be made native. A real origin served from the root is required.
 
-## Alternative A (lead candidate, edge support confirmed): one alternate HTTPS port per preview
+## Alternative A (BUILT 2026-11-22, awaiting a real-device check): one alternate HTTPS port per preview
+
+**Status.** Implemented in `server/previewOrigin.ts` with hooks in `server/remote.ts`, `server/app.ts`
+(`POST /api/preview-origin`) and `ProjectPreview.tsx`; the stream is the automatic fallback. Verified:
+unit and gate tests (leases, cookies, proxy, WebSocket upgrade, origin checks, probe) and the edge
+answering on all five ports. **Not yet verified:** a signed-in request on an alternate port through
+the real tunnel (it needs the authenticator code, so only the owner can run it; see the Owner desk),
+that cloudflared forwards the `Host` header with its port, and a real Vite or Next app over it. If
+the port is dropped or blocked on a viewer's network, the client's probe fails and the stream is used.
 
 Serve each preview on its own port of the public hostname, from the root, through the tunnel the
 owner already runs: `https://<public-host>:8443/`, then 2053, 2083, 2087, 2096. Each port is its
@@ -98,7 +106,7 @@ ports 443, 8443, 2053, 2083, 2087 and 2096 gave the same answer on all six: HTTP
 Cloudflare Access login for that hostname. So the edge accepts the alternate ports and Access
 guards each one exactly like 443; nothing was configured to get this.
 
-What the spike must still prove (these are not measured yet):
+What the live check must prove (the probe and fallback make a failure harmless, not invisible):
 
 1. The request reaches this app through the tunnel on an alternate port once signed in (the 302
    above is the edge, before the tunnel). Test with a signed-in browser session. If it does not
@@ -187,7 +195,7 @@ is proven:
 
 The last two rows keep the stream as the stated fallback.
 
-## Suggested rollout (not started; card PM-1110)
+## Rollout (card PM-1110; steps 3 and 4 done, 1 and 2 open)
 
 1. Spike, no product code: run the three checks under Alternative A against the owner's real
    tunnel, and open a Vite and a Next dev app on LAN with a throwaway port-per-preview listener.
