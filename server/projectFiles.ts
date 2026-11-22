@@ -145,8 +145,8 @@ export const MAX_FOLDER_LIMIT = 5_000;
 
 /**
  * A folder's contents with sizes and times, for the previewer. One level, or the whole tree below
- * it. Responses stay bounded. A short-lived metadata snapshot is shared across pages and type
- * filters, with bounded concurrent stat calls. Explicit refresh replaces that scope's snapshot.
+ * it. Responses stay bounded. A short-lived metadata snapshot is shared across pages for each
+ * type filter. Unmatched regular files skip stat calls. Refresh replaces that scope's snapshot.
  * The cached walk resumes at its previous boundary in 20,000-entry batches.
  * Links are listed as what they are and never
  * followed, so a link cannot lead the walk outside the project; node_modules and .git are not
@@ -185,7 +185,15 @@ export async function folderInfo(
   let totalFolders = 0;
   let totalBytes = 0;
   let totalNewest: string | null = null;
-  const snapshot = await folderSnapshot(realRoot, dir, recursive, offset, options.refresh === true);
+  const snapshot = await folderSnapshot(
+    realRoot,
+    dir,
+    recursive,
+    offset,
+    options.refresh === true,
+    [...filter].sort().join(','),
+    (name) => passes(name, false),
+  );
   const hitMax = !snapshot.complete;
   const walked = snapshot.scanned + (hitMax ? 1 : 0);
   for (const { index, item } of snapshot.entries) {

@@ -25,8 +25,10 @@ export function folderSnapshot(
   recursive: boolean,
   offset: number,
   fresh: boolean,
+  filterKey = '',
+  includeFile: (name: string) => boolean = () => true,
 ): Promise<Snapshot> {
-  const scope = JSON.stringify([root, dir, recursive]);
+  const scope = JSON.stringify([root, dir, recursive, filterKey]);
   const end = (Math.floor(offset / FOLDER_WALK_BATCH) + 1) * FOLDER_WALK_BATCH;
   const cached = snapshots.get(scope);
   const entry: Walk =
@@ -36,7 +38,7 @@ export function folderSnapshot(
           until: Infinity,
           end: 0,
           pending: Promise.resolve({ entries: [], scanned: 0, complete: false }),
-          batches: scan(root, dir, recursive),
+          batches: scan(root, dir, recursive, includeFile),
         };
   snapshots.delete(scope);
   snapshots.set(scope, entry);
@@ -61,7 +63,12 @@ export function folderSnapshot(
   return entry.pending;
 }
 
-async function* scan(root: string, dir: string, recursive: boolean): AsyncGenerator<Snapshot> {
+async function* scan(
+  root: string,
+  dir: string,
+  recursive: boolean,
+  includeFile: (name: string) => boolean,
+): AsyncGenerator<Snapshot> {
   const entries: Snapshot['entries'] = [];
   const queue = [dir];
   let scanned = 0;
@@ -75,7 +82,10 @@ async function* scan(root: string, dir: string, recursive: boolean): AsyncGenera
       const records = await Promise.all(
         batch.map(async (entry) => ({
           entry,
-          info: await lstat(path.join(current, entry.name)).catch(() => null),
+          info:
+            entry.isFile() && !includeFile(entry.name)
+              ? null
+              : await lstat(path.join(current, entry.name)).catch(() => null),
         })),
       );
       batch.length = 0;
