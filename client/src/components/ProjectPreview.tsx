@@ -398,12 +398,18 @@ export function PreviewWorkspace() {
   // (PM-1110). 'pending' while asking; null when refused, and then the stream below takes over.
   const [origins, setOrigins] = useState<Record<number, string | null | 'pending'>>({});
   const originAsked = useRef(new Set<string>());
+  // Plain HTTP (the LAN) is no secure context: an app that needs service workers or crypto.subtle
+  // can be switched to the stream for this tab's port.
+  const [forcedStream, setForcedStream] = useState<ReadonlySet<number>>(new Set());
   const nativeOf = (port: number) => {
     const o = origins[port];
-    return typeof o === 'string' && o !== 'pending' ? o : null;
+    return typeof o === 'string' && o !== 'pending' && !forcedStream.has(port) ? o : null;
   };
   const streamed = (t: PreviewTarget) =>
-    streamable && origins[t.port] === null && !previewFrame(t).ownOrigin;
+    streamable &&
+    (origins[t.port] === null ||
+      (forcedStream.has(t.port) && typeof origins[t.port] === 'string')) &&
+    !previewFrame(t).ownOrigin;
   const activeStream = target && streamed(target) ? (streamStates[active.id] ?? null) : null;
   const streamedPath = activeStream ? streamPath(activeStream.url) : null;
   const shownTarget =
@@ -1056,6 +1062,24 @@ export function PreviewWorkspace() {
           >
             <RefreshIcon size={15} />
           </button>
+          {streamable && target && typeof origins[target.port] === 'string' && (
+            <button
+              type="button"
+              className={`preview-tool${forcedStream.has(target.port) ? ' is-on' : ''}`}
+              aria-pressed={forcedStream.has(target.port)}
+              aria-label="Use the streamed view for this app"
+              title="Use the streamed view (for apps that need service workers, the clipboard or the camera)"
+              onClick={() =>
+                setForcedStream((prev) => {
+                  const next = new Set(prev);
+                  if (!next.delete(target.port)) next.add(target.port);
+                  return next;
+                })
+              }
+            >
+              <span aria-hidden="true">Stream</span>
+            </button>
+          )}
           <input
             ref={addressRef}
             className="input preview-address"
