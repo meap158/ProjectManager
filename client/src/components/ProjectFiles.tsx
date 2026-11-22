@@ -1278,13 +1278,14 @@ function useDocumentTheme(): string {
  * (sandbox without scripts or same-origin, plus a CSP). Relative images and styles load from
  * the project; links open in a new tab.
  */
-function RenderedFrame({
+export function RenderedFrame({
   projectId,
   path,
   source,
   markdown,
   onOpenFile,
   loading = false,
+  inline = false,
 }: {
   projectId: number;
   path: string;
@@ -1294,6 +1295,8 @@ function RenderedFrame({
   onOpenFile: (path: string) => void;
   /** The next file is being fetched: this one stays, dimmed. */
   loading?: boolean;
+  /** Sized to its content on every screen, for short text inside another panel (PM-1112). */
+  inline?: boolean;
 }) {
   const theme = useDocumentTheme();
   const doc = useMemo(() => {
@@ -1384,7 +1387,8 @@ function RenderedFrame({
       if (data && typeof data.pmHeight === 'number' && isFinite(data.pmHeight)) {
         // Phones size the frame to its content and let the page scroll; the desktop frame keeps
         // its measured height and scrolls inside, so the report is ignored there.
-        if (!window.matchMedia || !window.matchMedia(MOBILE_PREVIEW_QUERY).matches) return;
+        if (!inline && (!window.matchMedia || !window.matchMedia(MOBILE_PREVIEW_QUERY).matches))
+          return;
         const frame = frameRefs[slot]?.current;
         if (!frame || data.pmHeight <= 0 || data.pmHeight > 20000) return;
         frame.style.height = `${String(Math.round(data.pmHeight))}px`;
@@ -1394,13 +1398,13 @@ function RenderedFrame({
     return () => window.removeEventListener('message', onMessage);
     // The refs are stable objects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onOpenFile]);
+  }, [onOpenFile, inline]);
 
   // Crossing to a phone asks the frames to report their content height again (their CSS height
   // becomes content-driven there); crossing back to desktop clears the inline height so the
   // measured CSS height applies again.
   useEffect(() => {
-    if (!window.matchMedia) return;
+    if (!window.matchMedia || inline) return;
     const query = window.matchMedia(MOBILE_PREVIEW_QUERY);
     const onChange = () => {
       for (const ref of frameRefs) {
@@ -1422,7 +1426,7 @@ function RenderedFrame({
   }, []);
 
   return (
-    <div className={`files-frames${loading ? ' is-loading' : ''}`}>
+    <div className={`files-frames${loading ? ' is-loading' : ''}${inline ? ' is-inline' : ''}`}>
       {([0, 1] as const).map((slot) =>
         slots[slot] ? (
           <iframe

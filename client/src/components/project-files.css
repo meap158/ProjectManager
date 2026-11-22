@@ -338,6 +338,13 @@
     transition: none;
   }
 }
+.files-frames.is-inline .files-frame {
+  border: 0;
+  overflow: hidden;
+  height: 120px;
+  min-height: 60px;
+  max-height: none;
+}
 .files-frame {
   display: block;
   width: 100%;
@@ -659,5 +666,25 @@
     min-height: 44px;
     flex: 1 1 auto;
     justify-content: center;
+  }
+}
+
+/* Issues view (PM-1112): on a phone only the title and Actions stay, so the opened row fits. */
+@media (max-width: 720px) {
+  .issues-table th:nth-child(2),
+  .issues-table td:nth-child(2),
+  .issues-table th:nth-child(3),
+  .issues-table td:nth-child(3),
+  .issues-table th:nth-child(4),
+  .issues-table td:nth-child(4),
+  .issues-table th:nth-child(5),
+  .issues-table td:nth-child(5) {
+    display: none;
+  }
+  .issues-table .pr-details-row > td {
+    display: table-cell;
+  }
+  .issues-table .pr-action-row {
+    flex-wrap: wrap;
   }
 }

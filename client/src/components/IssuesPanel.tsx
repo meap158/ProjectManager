@@ -4,6 +4,31 @@ import type { Issue, IssueDetail, IssueListState, IssuesResult } from '../../../
 import { api } from '../api';
 import { formatRelative } from '../format';
 import { ConfirmDelete } from './ConfirmDelete';
+import { RenderedFrame } from './ProjectFiles';
+
+const noop = () => undefined;
+
+/** Issue text through the Files tab's sandboxed Markdown renderer (scripts off, no app access). */
+function IssueMarkdown({
+  projectId,
+  name,
+  source,
+}: {
+  projectId: number;
+  name: string;
+  source: string;
+}) {
+  return (
+    <RenderedFrame
+      projectId={projectId}
+      path={name}
+      source={source}
+      markdown
+      inline
+      onOpenFile={noop}
+    />
+  );
+}
 
 /**
  * The Issues view of the GitHub tab (PM-1112): a project's GitHub issues, with comment, close and
@@ -28,7 +53,16 @@ function labelStyle(color: string) {
   return { borderColor: `#${color}` };
 }
 
-export function IssuesPanel({ projectId, visible }: { projectId: number; visible: boolean }) {
+export function IssuesPanel({
+  projectId,
+  visible,
+  onOpenCount,
+}: {
+  projectId: number;
+  visible: boolean;
+  /** Told how many issues are open whenever the open list loads (the GitHub tab's badge). */
+  onOpenCount?: (count: number) => void;
+}) {
   const [listState, setListState] = useState<IssueListState>('open');
   const key = listKey(projectId, listState);
   const [loaded, setLoaded] = useState<{ key: string; value: IssuesResult | null } | null>(null);
@@ -36,6 +70,9 @@ export function IssuesPanel({ projectId, visible }: { projectId: number; visible
   const [busyState, setBusy] = useState(false);
   const busy = busyState || (visible && loaded?.key !== key);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (listState === 'open' && result && !result.error) onOpenCount?.(result.issues.length);
+  }, [listState, result, onOpenCount]);
   const [message, setMessage] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
@@ -144,7 +181,7 @@ export function IssuesPanel({ projectId, visible }: { projectId: number; visible
         )}
         {!!result?.issues.length && (
           <div style={{ overflowX: 'auto' }}>
-            <table className="table pr-table">
+            <table className="table pr-table issues-table">
               <thead>
                 <tr>
                   <th>Issue</th>
@@ -310,15 +347,25 @@ function IssueDetails({
       {!detail && !error && <p className="faint">Loading…</p>}
       {detail && (
         <>
-          <pre className="pr-text" style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
-            {detail.body.trim() || 'No description.'}
-          </pre>
+          {detail.body.trim() ? (
+            <IssueMarkdown
+              projectId={projectId}
+              name={`issue-${issue.number}.md`}
+              source={detail.body}
+            />
+          ) : (
+            <p className="faint">No description.</p>
+          )}
           {detail.comments.map((c, i) => (
             <div key={`${c.createdAt}-${i}`}>
               <p className="faint" style={{ margin: 0 }}>
                 {c.author ?? 'someone'} · {formatRelative(c.createdAt)}
               </p>
-              <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{c.body}</pre>
+              <IssueMarkdown
+                projectId={projectId}
+                name={`issue-${issue.number}-comment-${i + 1}.md`}
+                source={c.body}
+              />
             </div>
           ))}
         </>

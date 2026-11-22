@@ -97,7 +97,16 @@ export function prefetchPullRequests(projectId: number): void {
   );
 }
 
-export function PullRequestsPanel({ projectId, visible }: { projectId: number; visible: boolean }) {
+export function PullRequestsPanel({
+  projectId,
+  visible,
+  onOpenCount,
+}: {
+  projectId: number;
+  visible: boolean;
+  /** Told how many pull requests are open whenever the open list loads (the GitHub tab's badge). */
+  onOpenCount?: (count: number) => void;
+}) {
   const [listState, setListState] = useState<PullRequestListState>('open');
   // The list loaded in this visit, tagged with what it is a list of. Until the current project and
   // state have one, the remembered list stands in (and the panel says it is updating).
@@ -109,6 +118,9 @@ export function PullRequestsPanel({ projectId, visible }: { projectId: number; v
   const result = fresh ? loaded.value : (lastLists.get(key) ?? null);
   const [busyState, setBusy] = useState(false);
   const busy = busyState || (visible && !fresh && result !== null);
+  useEffect(() => {
+    if (listState === 'open' && result && !result.error) onOpenCount?.(result.requests.length);
+  }, [listState, result, onOpenCount]);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
