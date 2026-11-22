@@ -1,12 +1,17 @@
 # Remote Preview smoothness: why the stream lags and what replaces it
 
 Owner report 2026-11-21 (PM-1105): the streamed Preview tab is very laggy over remote.
-This note investigates the current pipeline with measurements, then evaluates the alternatives
-for making local apps usable remotely while feeling as smooth as running them locally.
+Follow-up 2026-11-22 (PM-1110): the owner wants local apps to load in the viewer's own browser as
+if native, not streamed, using best practice, with **no subdomain, no DNS and no configuration**.
+This note investigates the current pipeline with measurements, then evaluates the alternatives.
 
 Constraints (non-negotiable): no native modules (Windows users must not need build tools),
-Node stdlib only, the LAN/remote gates stay as they are, and ProjectManager stays offline-first
-(no third-party realtime service in the loop).
+Node stdlib only, the LAN/remote gates stay as they are, ProjectManager stays offline-first (no
+third-party realtime service in the loop), and a previewed page never runs as this app's origin.
+
+**Owner decision 2026-11-22:** the wildcard-subdomain proxy (the earlier recommendation, wildcard
+DNS plus a tunnel ingress rule) is rejected because it needs owner setup. Everything below starts
+from "one public origin, nothing to configure".
 
 ## How the stream works today (PM-693, PM-727, PM-730)
 
@@ -33,88 +38,153 @@ stream endpoint runs the normal auth gates.
 
 ## Why it lags: the picture cannot update faster than the round trip
 
-Every interaction pays, in series: input POST up the tunnel (≈ RTT/2 plus TLS and gate
-checks) → headless Chrome renders → CDP captures a frame → Chrome encodes it → SSE event
-(base64 + JSON, +33% bytes and a parse on each end) → client decodes → swap → ack POST back
-(another ≈ RTT/2). The ack-gated window then paces the _next_ picture on those acks, so over
-a 150-300 ms tunnel RTT the picture refreshes a few times a second during interaction no matter
-how much bandwidth is free. Scrolling, typing echo and clicks all feel a beat late.
-
-Consequences for the alternatives below:
+Every interaction pays, in series: input POST up the tunnel (about RTT/2 plus TLS and gate
+checks), headless Chrome renders, CDP captures a frame, Chrome encodes it, SSE event (base64 and
+JSON, +33% bytes and a parse on each end), client decodes and swaps, ack POST back (another
+RTT/2). The ack-gated window then paces the _next_ picture on those acks, so over a 150-300 ms
+tunnel RTT the picture refreshes a few times a second during interaction no matter how much
+bandwidth is free. Scrolling, typing echo and clicks all feel a beat late.
 
 - Anything that keeps pixels on this computer and interaction on the phone inherits the RTT
-  floor. It can be made _leaner_ (fewer bytes, less CPU) but never _local-smooth_.
+  floor. It can be made _leaner_ but never _local-smooth_.
 - Only moving rendering and interaction onto the viewer's device removes the floor: scrolling,
-  hover states and typing echo run at the phone's own 60 fps, and only data crosses the tunnel.
+  hover states and typing echo run at the phone's own frame rate, and only data crosses the tunnel.
 
-## Alternative 1 (recommended): subdomain-per-port interactive proxy
+## The deciding question: where does the page's origin come from?
 
-Give each app port its own origin under the tunnel hostname, e.g. `p3001.<tunnel-host>`, and
-proxy HTTP (any method, bodies) plus WebSockets there, gated by the same signed-in remote
-session that guards everything else. The phone's browser then runs the real app: local
-rendering, local scrolling, real URLs (no HTML rewriting), HMR/live-reload over its own
-WebSocket. What still crosses the tunnel is app traffic, at tunnel RTT — the same as using any
-remote website.
+For the page to run in the viewer's browser it needs an origin, and that origin must not be this
+app's (a framed page on the app origin could ride the signed-in session into the API). With one
+public hostname and no setup there are only a few answers:
 
-Why a subdomain and not the existing path mode (`/api/preview/<port>/`): an interactive app
-needs its own origin. Under the app's own origin a framed page could ride the user's session
-cookies (Cloudflare Access JWT, TOTP session) into ProjectManager's API; path mode is
-read-only and sandboxed exactly to avoid that. A `p<port>.<host>` origin keeps the page
-completely separate from the app origin, mirroring the local-only `p<port>.localhost` mode
-(`server/previewHost.ts`) that already exists for this computer.
+| Origin source                              | Verdict                                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Opaque origin (sandbox, no same-origin)    | Isolated for free but **already tried and abandoned** (see below).                                                                                                                                     |
+| Same origin (Service Worker, path rewrite) | **Rejected.** Breaks the isolation rule: the page's script could call this app's API with the session cookie.                                                                                          |
+| Another hostname                           | Needs DNS. Excluded by the owner. Quick tunnels (`trycloudflare.com`) also skip Access, the email allowlist and the authenticator code, so they are out as well.                                       |
+| **Another port on the same hostname**      | Same host, different origin, no DNS. Cloudflare proxies HTTPS on a short list of alternate ports (8443, 2053, 2083, 2087, 2096). **Untested here** (needs the owner's public host); see Alternative A. |
 
-What it takes:
+### Why the old path mode is dead, not just limited (PM-693)
 
-- One-time owner setup: a wildcard DNS record plus a tunnel ingress rule for `*.host`
-  (Cloudflare terminates TLS, so certificates are automatic). The app keeps serving one port.
-- Host-pattern routing on this computer: `p<port>.<public host>` goes to the preview proxy
-  instead of the remote gate; everything else keeps today's exact-host behavior. Reuse the
-  preview port rules (loopback targets only, never this app's own ports, no redirects off the
-  app).
-- Auth: require the signed-in remote session before proxying any bytes (page, subresource,
-  WebSocket upgrade). Reuse the LAN/remote gate checks, not a new mechanism.
-- Cookies: the browser jars them per subdomain, so apps that log in on `localhost` stay logged
-  out remotely (same limitation as today's stream? no — the stream keeps localhost cookies in
-  _its_ browser, so logged-in apps work there). Keep the stream as the fallback for those apps.
-- No URL rewriting, no HTML injection: relative URLs just work, which also fixes the class of
-  apps whose scripts build URLs at runtime (broken in path mode today).
-- Scope guard: the preview browser rules transfer unchanged (loopback 1024+ only, deny
-  downloads and file pickers, answer dialogs, no new windows).
+`docs/BUILT-IN-BROWSER.md` records it: Chrome sends no cookies on requests from an opaque-origin
+frame, so the remote and LAN gates and Cloudflare Access refused every script, style and image
+(the session cookie is `__Host-pm_remote; SameSite=Strict`, which is withheld from cross-site
+requests anyway). Beyond that, any opaque-origin design also has:
 
-## Alternative 2 (incremental, keeps full fidelity): H.264 where ffmpeg exists
+- **Root-absolute module imports.** Vite serves `import "/src/x"` and `/@vite/client`; Next serves
+  `/_next/...`. `<base>` and a fetch/XHR shim do not catch static or dynamic `import()` of
+  root-absolute paths. Only rewriting JavaScript on the server (fragile) or a root-served
+  origin fixes it.
+- **No storage.** `localStorage`, `sessionStorage`, IndexedDB, cookies and Service Workers throw or
+  are unavailable, and `location.origin` is `"null"`. Many apps touch storage while booting.
+- **`Origin: null`** is sent by every sandboxed frame on every site, so it cannot identify us.
 
-Pipe screencast stills through `ffmpeg` (already an optional dependency for video thumbnails)
-into H.264 and send binary frames, falling back to today's stills where `ffmpeg` is absent.
-Expect 3-10x fewer bytes on moving pictures, hardware decode on phones, fewer congestion
-collapses on slow links. The interaction floor does not move (still RTT-gated pixels), so this
-is a complement to Alternative 1, not a substitute.
+So "path prefix plus sandbox" cannot be made native. A real origin served from the root is required.
+
+## Alternative A (lead candidate, needs a spike): one alternate HTTPS port per preview
+
+Serve each preview on its own port of the public hostname, from the root, through the tunnel the
+owner already runs: `https://<public-host>:8443/`, then 2053, 2083, 2087, 2096. Each port is its
+own origin, so the page cannot read this app's storage or call its API from script, and the
+app is served unmodified from `/`: no URL rewriting, ES modules, `/@vite/client`, `/_next/...`
+and relative URLs all just work, and HMR can run over a WebSocket on the same origin.
+
+What the spike must prove (none of it is measured yet):
+
+1. The tunnel answers on those ports for the owner's hostname (`curl -I https://<public-host>:8443/`
+   from outside). If it does not, drop this alternative and the answer is C or D below.
+2. `Host` arrives as `host:8443`, and Cloudflare Access plus the exact-Host check can be extended to
+   `host:<leased port>` without loosening anything else.
+3. A real Vite app and a real Next dev app render, hot reload and keep a login.
+
+Risks to design for, because the origin is same-site, not cross-site:
+
+- **Cookies ignore ports.** The page's own cookies and this app's session cookie share one jar.
+  The proxy must strip `__Host-pm_remote` and the Access cookie on the way to the app, and refuse
+  `Set-Cookie` that would shadow either name. Apps with cookie logins still work, but their cookies
+  are visible to the app's own origin (not readable by script thanks to `HttpOnly` on ours).
+- **Same-site requests carry our `SameSite=Strict` cookie** to this app's API from the preview
+  origin. Writes already need `Content-Type: application/json` (a CORS preflight the page cannot
+  pass) and the exact-Host rule, but the interactive proxy must add its own check: a
+  per-preview unguessable token bound to the signed-in session (needed anyway, since
+  `Origin: null` and same-site origins prove nothing).
+- **Limit of about five concurrent previews** per hostname. Leases free on close or idle.
+- **Allowing non-GET methods and a WebSocket/HMR channel changes AGENTS.md rules** ("GET/HEAD only",
+  "never accept a preview WebSocket from another website's origin"). These need explicit owner
+  decisions, recorded here when made: write methods on previews (the stream already allows
+  clicks and typing, so the capability is not new), and accepting an upgrade only from the
+  preview's own origin.
+
+LAN gets the same design with no uncertainty: this machine's own LAN address on a dedicated
+port per preview is a separate origin with no setup at all. LAN can be built first.
+
+## Alternative B: DOM mirroring (rrweb-style)
+
+The headless browser keeps the app running; the viewer renders a live copy of its DOM from a
+snapshot plus mutations, in a sandboxed frame, with assets fetched by the parent app (which has
+the session cookies) and passed in. Scrolling, hover and text selection are local; clicks go up
+and visible effects come back as small diffs. Works with one origin and no setup.
+
+Cost and fidelity: canvas, WebGL, video, shadow DOM, iframes, `:hover` and CSS animation need
+special handling, and no maintained library fits the "no new dependency" rule, so this is a
+large build with a long tail of broken apps. Better than the stream only for scrolling and
+reading; clicks still pay the round trip. Not recommended unless A fails.
+
+## Alternative C (incremental, any setup): make the stream feel local
+
+Complements A and stays as the fallback for apps A cannot serve. None of it beats the RTT floor
+for clicks, but it targets what feels worst:
+
+- **Local scroll.** Capture a page taller than the viewport (overscan), let the viewer scroll
+  the bitmap locally at once and reconcile when the real frame lands.
+- **H.264 where `ffmpeg` exists** (already optional for video thumbnails): 3-10x fewer bytes on
+  moving pictures, hardware decode on phones, falling back to today's stills.
+- **Binary frames** instead of base64-in-JSON, only if bundled with the H.264 socket, since it
+  reopens the PM-727 "no WebSocket across the tunnel" decision.
+
+## Alternative D: reduce what needs previewing remotely
+
+Not a rendering fix, but cheap: let the viewer open the app's **built** output (`dist`) through
+the static path mode, which needs no dev server. Fits only projects with a build.
 
 ## Considered and not recommended
 
-- **Binary WebSocket transport for today's stills.** Removes the base64 (+33%) and JSON parse
-  cost per frame. Real but modest; and it reopens the "no WebSocket across the tunnel" decision
-  (PM-727), which exists so every byte is checked by the gates. Only worth it bundled with
-  Alternative 2, reusing its socket.
-- **MediaRecorder / tabCapture extension in the stream browser.** Needs a locally installed
-  extension driving `chrome.tabCapture`, plus a WebSocket or MSE pipeline. Similar latency floor
-  to screencast (capture + encode + network + buffer), more moving parts, and desktop capture
-  grabs the wrong scope. Rejected in favour of Alternative 2, which needs no browser changes.
-- **WebRTC.** Would need a native module or an external SFU/WHIP service: both excluded by the
-  constraints above.
-- **Tile deltas (send only changed rectangles).** Needs pixel decode on the server to diff, and
-  there is no WebP/JPEG decoder in the stdlib. Excluded for the same reason.
-- **Tuning the ack window / fps caps.** Already adaptive (PM-730/736); tuning cannot beat the
-  RTT floor, only approach it less wastefully.
+- **Same-origin Service Worker or path-rewriting proxy.** Violates the origin rule above.
+- **Quick tunnels per app.** No gates, and a random public URL.
+- **MediaRecorder / tabCapture extension.** Same latency floor as screencast, more moving parts.
+- **WebRTC.** Needs a native module or an external SFU: excluded by the constraints.
+- **Tile deltas.** Needs a pixel decoder the stdlib lacks.
+- **Tuning the ack window or fps caps.** Already adaptive (PM-730/736); it cannot beat the RTT floor.
 
-## Suggested rollout (not started)
+## Scoring (honest, by stack)
 
-1. Host-pattern routing + session-gated proxy for `p<port>.<host>` (HTTP + WebSocket), reusing
-   the preview port rules; path mode stays exactly as it is.
-2. Owner docs: the one-time wildcard DNS + ingress rule, and which apps still want the stream
-   (cookie logins).
-3. Client: prefer the subdomain URL remotely when the wildcard is configured, else the stream.
-4. Later, independently: H.264-over-ffmpeg for the stream where available.
+"Native for every app with zero config" is probably not fully achievable. Expected result, once A
+is proven:
 
-Evidence and prior work: `server/previewStream.ts` (feed, ack window, stills), `client/src/.../PreviewStream.tsx`
+| Stack                                | A: alt port                                    | B: DOM mirror | C: tuned stream |
+| ------------------------------------ | ---------------------------------------------- | ------------- | --------------- |
+| Static site                          | native                                         | works         | laggy           |
+| Vite + React (HMR)                   | native                                         | partial       | laggy           |
+| Next.js dev                          | native                                         | partial       | laggy           |
+| App with cookie login                | native                                         | partial       | works           |
+| Canvas, WebGL, video app             | native                                         | broken        | works (laggy)   |
+| App hard-coded to `localhost:<port>` | fails (API calls and cookies target localhost) | partial       | works           |
+| More than about five open previews   | queue                                          | works         | works           |
+
+The last two rows keep the stream as the stated fallback.
+
+## Suggested rollout (not started; card PM-1110)
+
+1. Spike, no product code: run the three checks under Alternative A against the owner's real
+   tunnel, and open a Vite and a Next dev app on LAN with a throwaway port-per-preview listener.
+   Record the console errors and the measured load time.
+2. Owner decisions: write methods and WebSocket upgrades on previews.
+3. LAN first: port-per-preview listener, token bound to the signed-in device, proxy stripping our
+   cookies, same port rules as today (loopback 1024+, never this app's ports).
+4. Remote: lease alternate ports if step 1 passes; Access and exact-Host checks extended per leased
+   port only. Client prefers the native origin and falls back to the stream.
+5. Independently, later: Alternative C items.
+
+Evidence and prior work: `server/previewStream.ts` (feed, ack window, stills), `client/src/components/PreviewStream.tsx`
 (decode-swap-ack, input queue), `server/preview.ts` (read-only path mode and why), `server/remote.ts`
-and `docs/REMOTE-ACCESS.md` (tunnel + gates), `server/previewHost.ts` (own-origin routing to mirror).
+and `docs/REMOTE-ACCESS.md` (tunnel and gates), `server/previewHost.ts` (own-origin routing to mirror),
+`docs/BUILT-IN-BROWSER.md` (why the path mode was abandoned).
