@@ -3,7 +3,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { RemoteConfig, RemoteSession, RemoteStatus } from '../shared/types.js';
 import { AUD_TAG, AccessVerifier, TEAM_NAME } from './cfAccess.js';
 import type { Db } from './db.js';
+import type { Duplex } from 'node:stream';
 import { LAN_HEADER, REMOTE_HEADER } from './lan.js';
+import {
+  type PreviewOrigins,
+  altPortOf,
+  proxyPreviewOrigin,
+  upgradePreviewOrigin,
+} from './previewOrigin.js';
 import { getSetting, setSetting } from './store.js';
 import { newTotpSecret, otpauthUrl, verifyTotp } from './totp.js';
 
@@ -122,7 +129,10 @@ ${message ? `<p class="err" role="alert">${escapeHtml(message)}</p>` : ''}
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
 export class RemoteAccess {
+  /** Alternate-port leases for native previews; set once the app's own ports are known. */
+  previewOrigins: PreviewOrigins | null = null;
   private server: Server | null = null;
+  private sockets = new Set<Duplex>();
   private port: number | null = null;
   private error: string | null = null;
   private fails = new Map<string, { count: number; since: number }>();
@@ -271,6 +281,9 @@ export class RemoteAccess {
     this.port = null;
     if (!server) return;
     server.closeAllConnections();
+    // Upgraded sockets (live reload) are no longer the server's connections: close them too.
+    for (const socket of this.sockets) socket.destroy();
+    this.sockets.clear();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
@@ -318,13 +331,13 @@ export class RemoteAccess {
       return this.deny(res, 503, 'Remote access is off');
     const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
     if (host !== s.config.hostname) return this.deny(res, 403, 'Forbidden host');
+    // A preview's own alternate port (PM-1110) is a separate origin: a write there must name it, so
+    // a page on one port cannot write to another or to the app.
+    const alt = altPortOf(req.headers.host);
+    const ownOrigin =
+      alt === null ? `https://${s.config.hostname}` : `https://${s.config.hostname}:${alt}`;
     const origin = req.headers.origin;
-    if (
-      req.method !== 'GET' &&
-      req.method !== 'HEAD' &&
-      origin &&
-      origin !== `https://${s.config.hostname}`
-    ) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && origin && origin !== ownOrigin) {
       return this.deny(res, 403, 'Forbidden origin');
     }
     const token = req.headers['cf-access-jwt-assertion'];
@@ -416,6 +429,13 @@ export class RemoteAccess {
         res.setHeader('set-cookie', sessionCookie(cookie!));
       }
     }
+    if (alt !== null) {
+      // A leased alternate port is a previewed app, never this app's own surface.
+      const appPort = this.previewOrigins?.appFor(alt) ?? null;
+      if (appPort === null) return this.deny(res, 404, 'No preview is open on this port');
+      proxyPreviewOrigin(req, res, appPort, ownOrigin, `https://${s.config.hostname}`);
+      return;
+    }
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('referrer-policy', 'same-origin');
     setHeader(req, 'host', new URL(this.localOrigin()).host);
@@ -423,6 +443,57 @@ export class RemoteAccess {
     setHeader(req, REMOTE_HEADER, '1');
     this.handler(req, res);
   };
+
+  /**
+   * A live-reload WebSocket for a previewed app (PM-1110): the same checks as `gate` (Host, Access
+   * token, allowlisted email, authenticator-code session), then only a leased alternate port. Every
+   * other upgrade, including any on the app's own origin, is closed.
+   */
+  async upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const refuse = (status: number, text: string) =>
+      void socket.end(
+        `HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+      );
+    try {
+      const s = this.settings();
+      if (!s.enabled || this.missing(s).length > 0) return refuse(503, 'Off');
+      const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+      const alt = altPortOf(req.headers.host);
+      if (host !== s.config.hostname || alt === null) return refuse(403, 'Forbidden');
+      const token = req.headers['cf-access-jwt-assertion'];
+      const identity = await this.verifier.verify(typeof token === 'string' ? token : undefined, {
+        team: s.config.team,
+        aud: s.config.aud,
+      });
+      if (!identity || !s.config.emails.includes(identity.email)) return refuse(403, 'Forbidden');
+      const cookie = cookieValue(req, COOKIE);
+      const session = cookie
+        ? s.sessions.find(
+            (x) =>
+              x.tokenHash === hash(cookie) &&
+              x.email === identity.email &&
+              Date.parse(x.expiresAt) > this.now(),
+          )
+        : undefined;
+      if (!session) return refuse(401, 'Unauthorized');
+      const appPort = this.previewOrigins?.appFor(alt) ?? null;
+      if (appPort === null) return refuse(404, 'Not Found');
+      this.sockets.add(socket);
+      socket.once('close', () => this.sockets.delete(socket));
+      upgradePreviewOrigin(req, socket, head, appPort, `https://${s.config.hostname}:${alt}`);
+    } catch (e) {
+      console.error('[remote] upgrade failed:', (e as Error).message);
+      refuse(500, 'Error');
+    }
+  }
+
+  /** Native preview (PM-1110): the public origin for an app's port, or null (off, or all slots used). */
+  leasePreview(appPort: number): string | null {
+    const s = this.settings();
+    if (!s.enabled || this.missing(s).length > 0 || !this.previewOrigins) return null;
+    const alt = this.previewOrigins.lease(appPort);
+    return alt === null ? null : `https://${s.config.hostname}:${alt}`;
+  }
 
   private async start(): Promise<void> {
     if (this.server) return;
@@ -453,6 +524,7 @@ export class RemoteAccess {
     server.headersTimeout = 10_000;
     server.requestTimeout = 60_000;
     server.keepAliveTimeout = 65_000;
+    server.on('upgrade', (req, socket, head) => void this.upgrade(req, socket, head));
     const ok = await new Promise<boolean>((resolve) => {
       server.once('error', () => resolve(false));
       server.listen(port, '127.0.0.1', () => resolve(true));

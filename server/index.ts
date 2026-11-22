@@ -14,6 +14,7 @@ import { LAN_HEADER, LanAccess } from './lan.js';
 import { LanBundle, viteBuilder } from './lanBundle.js';
 import { handlePreviewUpgrade, previewHostPort, proxyPreviewHost } from './previewHost.js';
 import { RemoteAccess, viaCloudflare } from './remote.js';
+import { PreviewOrigins } from './previewOrigin.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 
 /** scripts/launch.mjs watches for this line to retry on the next port. Keep in sync with it. */
@@ -93,6 +94,8 @@ async function main() {
     return own;
   };
   const route = (req: IncomingMessage, res: ServerResponse) => {
+  // Native remote previews lease Cloudflare's alternate ports (server/previewOrigin.ts).
+  remote.previewOrigins = new PreviewOrigins(blockedPorts);
     // The tunnel may point at this port: the public hostname goes through the remote gate (Access
     // token, email allowlist, authenticator code) and only then reaches the app. Anything else that
     // carries Cloudflare's headers had its Host rewritten and is refused rather than trusted as local.
@@ -121,8 +124,10 @@ async function main() {
 
   const server = createServer();
   server.prependListener('upgrade', (req, socket, head) => {
-    // WebSockets never come through the tunnel on this port (no live reload for remote visitors).
-    if (viaCloudflare(req.headers) || remote.owns(req.headers.host)) return void socket.destroy();
+    // Through the tunnel only a leased preview's live-reload socket gets in, after the remote gate's
+    // checks (remote.upgrade); everything else from Cloudflare is closed.
+    if (remote.owns(req.headers.host)) return void remote.upgrade(req, socket, head);
+    if (viaCloudflare(req.headers)) return void socket.destroy();
     handlePreviewUpgrade(req, socket, head, blockedPorts());
   });
 

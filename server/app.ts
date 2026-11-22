@@ -203,6 +203,8 @@ export function createApp(
       confirmTotp(code: string): Promise<RemoteStatus>;
       setEnabled(enabled: boolean): Promise<RemoteStatus>;
       signOut(id?: string): RemoteStatus;
+      /** Native preview origin for an app port (PM-1110); null when off or out of slots. */
+      leasePreview?(appPort: number): string | null;
     };
     dataDir?: string;
     /** Run interactive sessions in the session host so they survive server restarts. */
@@ -417,6 +419,19 @@ export function createApp(
   app.post('/preview-stream/:id/close', async (c) => {
     await streams.close(c.req.param('id'));
     return c.body(null, 204);
+  });
+  // Native remote preview (PM-1110): a signed-in remote session asks for the app's own origin on
+  // the tunnel hostname (server/previewOrigin.ts). Anything else, and any refusal, answers
+  // `{ origin: null }` and the viewer falls back to the stream. JSON-only like every write, so a
+  // page cannot lease a port for itself.
+  app.post('/preview-origin', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { port?: unknown } | null;
+    const port = typeof body?.port === 'number' ? body.port : NaN;
+    if (!c.req.header(REMOTE_HEADER) || !options.remote?.leasePreview) {
+      return c.json({ origin: null });
+    }
+    parsePreviewPort(String(port), ownPorts()); // A PreviewError is answered with its status.
+    return c.json({ origin: options.remote.leasePreview(port) });
   });
   app.get('/preview/:port', previewHandler);
   app.get('/preview/:port/*', previewHandler);

@@ -465,6 +465,9 @@ export const api = {
   previewLaunches: () => request<{ launches: PreviewLaunch[] }>('GET', '/preview-launches'),
   /** Streamed preview (PM-693): a headless browser on this computer, shown off it. */
   previewStreamAvailable: () => request<{ available: boolean }>('GET', '/preview-stream'),
+  /** Native remote preview (PM-1110): the app's own origin on the tunnel host, or null. */
+  previewOrigin: (port: number) =>
+    request<{ origin: string | null }>('POST', '/preview-origin', { port }),
   openPreviewStream: (body: {
     port: number;
     path: string;

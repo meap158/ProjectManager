@@ -16,7 +16,26 @@ quote-aware), otherwise the declared path, then `/favicon.ico`, `/favicon.svg`, 
 fetched and kept only if it really is an image (a single-page dev server answers every path with its
 HTML). The **Preview** page (top bar; on phones the
 Agents tools menu) lists them beside a small browser. It is a global page on purpose: a dev server
-is not owned by one project. There are three ways to show an app:
+is not owned by one project. There are four ways to show an app. A remote session tries the first
+two in this order: native on an alternate port, then the stream.
+
+0. **Native on an alternate port (the remote listener; PM-1110, `server/previewOrigin.ts`).** The
+   app runs in the viewer's own browser from the **root** of its own origin,
+   `https://<public host>:<alt port>/`, where the alt port is one of 8443, 2053, 2083, 2087 or 2096
+   (ports Cloudflare already proxies for the tunnel hostname, so nothing is configured and no DNS
+   changes). Rendering, scrolling and typing are local, so it feels like opening the app directly,
+   with working root-absolute URLs, ES modules, forms, cookies and the live-reload WebSocket, for
+   any language or framework (a byte-level HTTP and WebSocket proxy; nothing is rewritten and
+   nothing in the project changes). The client asks `POST /api/preview-origin {port}`; an answer of
+   `{ origin: null }` (LAN, all five slots in use, remote off) falls back to the stream. Security:
+   every request and every upgrade passes the remote gate first (Host, Access token, email
+   allowlist, authenticator-code session); an unleased alt port answers 404 and is never the app's
+   own API; each port is its own origin; a write on a preview must name that preview's origin;
+   the gate's and Cloudflare's cookies never reach the app; each app's cookies are stored as
+   `pm<port>.<name>` so apps never see or overwrite one another's; targets are 127.0.0.1 only on
+   1024+ ports that are not this app's. Limits: five previews at a time (leases lapse after 30
+   idle minutes), and an app that hard-codes `localhost:<port>` for its own API calls still needs
+   the stream. LAN devices do not get this mode yet.
 
 1. **Its own origin (this computer).** Opened on `localhost`, `127.0.0.1` or `[::1]`, the frame
    loads `http://p<port>.localhost:<our port>` (`server/previewHost.ts`, routed first in

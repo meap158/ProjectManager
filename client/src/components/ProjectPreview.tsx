@@ -88,7 +88,18 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 export function previewFrame(
   target: PreviewTarget,
   loc: Pick<Location, 'protocol' | 'hostname' | 'port'> = window.location,
+  /** A remote session's own origin for this app on the tunnel host (PM-1110), when it has one. */
+  nativeOrigin?: string | null,
 ): { src: string; sandbox: string; ownOrigin: boolean } {
+  if (nativeOrigin) {
+    // The app runs from the root of an origin of its own, so it works as on its own port and is
+    // still a different origin from this app (no allow-same-origin on this app's behalf).
+    return {
+      src: `${nativeOrigin}${target.path}`,
+      sandbox: 'allow-scripts allow-forms allow-popups allow-modals allow-same-origin',
+      ownOrigin: true,
+    };
+  }
   if (loc.protocol === 'http:' && LOCAL_HOSTS.has(loc.hostname)) {
     const port = loc.port ? `:${loc.port}` : '';
     return {
@@ -382,7 +393,16 @@ export function PreviewWorkspace() {
     else streamControls.current.delete(id);
   }, []);
   const onStreamLoaded = useCallback((id: string) => dispatch({ type: 'loaded', id }), []);
-  const streamed = (t: PreviewTarget) => streamable && !previewFrame(t).ownOrigin;
+  // Remote sessions run the app natively on an origin of its own when the server can lease one
+  // (PM-1110). 'pending' while asking; null when refused, and then the stream below takes over.
+  const [origins, setOrigins] = useState<Record<number, string | null | 'pending'>>({});
+  const originAsked = useRef(new Set<number>());
+  const nativeOf = (port: number) => {
+    const o = origins[port];
+    return typeof o === 'string' && o !== 'pending' ? o : null;
+  };
+  const streamed = (t: PreviewTarget) =>
+    streamable && origins[t.port] === null && !previewFrame(t).ownOrigin;
   const activeStream = target && streamed(target) ? (streamStates[active.id] ?? null) : null;
   const streamedPath = activeStream ? streamPath(activeStream.url) : null;
   const shownTarget =
@@ -456,6 +476,24 @@ export function PreviewWorkspace() {
       .then((r) => setStreamable(r.available))
       .catch(() => undefined);
   }, []);
+  // Ask once per app port for its native origin; the server answers null off the remote listener.
+  const wantedPorts = state.tabs
+    .map((t) => targetOf(t)?.port)
+    .filter((p): p is number => p !== undefined);
+  const wantedKey = wantedPorts.join(',');
+  useEffect(() => {
+    if (previewFrame({ port: 1024, path: '/' }).ownOrigin) return;
+    for (const port of wantedKey ? wantedKey.split(',').map(Number) : []) {
+      if (originAsked.current.has(port)) continue;
+      originAsked.current.add(port);
+      setOrigins((prev) => ({ ...prev, [port]: 'pending' }));
+      void api
+        .previewOrigin(port)
+        .then((r) => r.origin)
+        .catch(() => null)
+        .then((origin) => setOrigins((prev) => ({ ...prev, [port]: origin })));
+    }
+  }, [wantedKey]);
   useEffect(() => {
     void api
       .previewLaunches()
@@ -617,7 +655,7 @@ export function PreviewWorkspace() {
     }
   };
 
-  const frame = target ? previewFrame(target) : null;
+  const frame = target ? previewFrame(target, window.location, nativeOf(target.port)) : null;
 
   // Element picker and markup (PM-311): while on, a toolbar floats over the page (PreviewMarkup):
   // pick an element with the page's injected picker, draw marks over the page, then Add to chat
@@ -1071,7 +1109,10 @@ export function PreviewWorkspace() {
           {state.tabs.map((tab) => {
             const t = targetOf(tab);
             if (!t) return null;
-            const f = previewFrame(t);
+            const f = previewFrame(t, window.location, nativeOf(t.port));
+            // Off this computer, wait for the answer about a native origin before loading anything.
+            if (!f.ownOrigin && (origins[t.port] === undefined || origins[t.port] === 'pending'))
+              return null;
             if (streamed(t))
               return (
                 <PreviewStream

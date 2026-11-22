@@ -35,6 +35,7 @@ anything.
 | `server/sops.ts`               | SOP engine: YAML SOPs (`sops.default.yml`, data/sops.yml), read-only checks (`docs/SOPS.md`) |
 | `server/preview.ts`            | Built-in browser proxy: read-only, loopback ports only (`docs/BUILT-IN-BROWSER.md`)        |
 | `server/previewStream.ts`      | Streamed preview off this computer: headless Chrome screencast + input (PM-693)            |
+| `server/previewOrigin.ts`      | Native remote Preview: one alt Cloudflare port per app, root-served proxy (PM-1110)        |
 | `server/jsonEtag.ts`           | ETag + 304 for JSON GETs, so polls of unchanged lists cost no body (`docs/PERFORMANCE.md`) |
 | `scripts/benchmark-app.mjs`    | `npm run bench`: bundle size and API latency, read-only (`docs/PERFORMANCE.md`)            |
 | `server/scanner.ts`            | Background scans; cards auto-move from commits, branches and PRs (no agent)                |
@@ -82,6 +83,7 @@ anything.
   Under a strict page policy (`'strict-dynamic'`, as Next.js sets) the own-origin proxy gives the
   picker's tag the page's own nonce, or adds one nonce of its own to `script-src` when the page has
   none (`pickerCsp` in `server/previewPicker.ts`); it never loosens the policy otherwise.
+  **Native remote preview (PM-1110, `server/previewOrigin.ts`):** a remote session serves an app from the root of `https://<public host>:<alt port>` (8443, 2053, 2083, 2087, 2096; one lease each, 30 idle minutes), so it runs in the viewer's browser with no rewriting. Keep: the remote gate runs first on every request and every WebSocket upgrade (`remote.upgrade`); an unleased alt port answers 404, never the app's own API; a write must name the preview's own origin; gate and Cloudflare cookies are stripped and each app's cookies are namespaced `pm<port>.`; leases come only from the JSON `POST /api/preview-origin` on the remote listener; targets stay 127.0.0.1, 1024+, never this app's ports. Never lease or serve a port from the LAN listener without its own origin design.
   **Streamed preview (PM-693, `server/previewStream.ts`):** off this computer the Preview shows a
   headless browser on this computer instead of the path mode. It is interactive by the card's
   scope (LAN and remote viewers click and type in the app), so keep its limits: it opens only

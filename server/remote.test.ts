@@ -7,6 +7,7 @@ import { createApp } from './app.js';
 import { AccessVerifier, teamUrl } from './cfAccess.js';
 import { openDb } from './db.js';
 import { LAN_HEADER } from './lan.js';
+import { PreviewOrigins } from './previewOrigin.js';
 import { REMOTE_HEADER, RemoteAccess, viaCloudflare } from './remote.js';
 import { base32Decode, totpAt, totpStep } from './totp.js';
 
@@ -317,5 +318,137 @@ describe('remote access gate', () => {
     expect(ok.status).toBe(303);
     const sent = await t.form(t.codeAt(1), { origin: 'null' });
     expect(sent.status).toBe(403);
+  });
+});
+
+describe('native preview on alternate ports (PM-1110)', () => {
+  async function previewSetup() {
+    const t = await setup();
+    const app = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(`app saw ${req.method} ${req.url}`);
+    });
+    await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
+    const appPort = (app.address() as AddressInfo).port;
+    t.remote.previewOrigins = new PreviewOrigins(() => new Set([5180]));
+    const cookie = await t.signedIn();
+    return { ...t, app, appPort, cookie, close: () => app.close() };
+  }
+
+  it('answers 404 on an alternate port nobody leased, never the app itself', async () => {
+    const t = await previewSetup();
+    const r = await send(
+      t.port,
+      'GET',
+      '/api/projects',
+      t.headers({ host: `${hostname}:8443`, cookie: t.cookie }),
+    );
+    expect(r.status).toBe(404);
+    expect(t.seen).toHaveLength(0);
+    t.close();
+  });
+
+  it('proxies a leased port from its root, only after the gate', async () => {
+    const t = await previewSetup();
+    const origin = t.remote.leasePreview(t.appPort);
+    expect(origin).toMatch(new RegExp(`^https://${hostname}:(8443|2053|2083|2087|2096)$`));
+    const host = origin!.slice('https://'.length);
+    const open = await send(t.port, 'GET', '/src/main.tsx', t.headers({ host, cookie: t.cookie }));
+    expect(open.status).toBe(200);
+    expect(open.body).toBe('app saw GET /src/main.tsx');
+    // No session: the code page, not the app.
+    const bare = await send(t.port, 'GET', '/', t.headers({ host }));
+    expect(bare.status).toBe(401);
+    // No Access token: refused before anything else.
+    const noToken = await send(t.port, 'GET', '/', { host, cookie: t.cookie });
+    expect(noToken.status).toBe(403);
+    t.close();
+  });
+
+  it('lets a preview write to itself but not to another origin', async () => {
+    const t = await previewSetup();
+    const origin = t.remote.leasePreview(t.appPort)!;
+    const host = origin.slice('https://'.length);
+    const json = { 'content-type': 'application/json', cookie: t.cookie };
+    const own = await send(t.port, 'POST', '/save', t.headers({ host, origin, ...json }), '{}');
+    expect(own.status).toBe(200);
+    const fromMain = await send(
+      t.port,
+      'POST',
+      '/save',
+      t.headers({ host, origin: `https://${hostname}`, ...json }),
+      '{}',
+    );
+    expect(fromMain.status).toBe(403);
+    // And a page on the preview cannot write to the app's own origin.
+    const toApp = await send(t.port, 'POST', '/api/projects', t.headers({ origin, ...json }), '{}');
+    expect(toApp.status).toBe(403);
+    t.close();
+  });
+
+  it('only leases while remote access is on', async () => {
+    const t = await previewSetup();
+    await t.remote.setEnabled(false);
+    expect(t.remote.leasePreview(t.appPort)).toBeNull();
+    t.close();
+  });
+});
+
+describe('native preview live-reload socket (PM-1110)', () => {
+  const upgradeStatus = (
+    port: number,
+    headers: Record<string, string>,
+  ): Promise<{ status: number; swallowed?: string }> =>
+    new Promise((resolve) => {
+      const req = request({ host: '127.0.0.1', port, path: '/hmr', headers, agent: false });
+      req.on('upgrade', (res, socket) => {
+        socket.destroy();
+        resolve({ status: res.statusCode! });
+      });
+      req.on('response', (res) => resolve({ status: res.statusCode! }));
+      req.on('error', () => resolve({ status: 0 }));
+      req.end();
+    });
+
+  it('opens only for a leased port after the gate, from its own origin', async () => {
+    const t = await setup();
+    const app = createServer();
+    app.on('upgrade', (_req, socket) => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+      );
+    });
+    await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
+    const appPort = (app.address() as AddressInfo).port;
+    t.remote.previewOrigins = new PreviewOrigins(() => new Set([5180]));
+    const cookie = await t.signedIn();
+    const origin = t.remote.leasePreview(appPort)!;
+    const host = origin.slice('https://'.length);
+    const ws = {
+      connection: 'Upgrade',
+      upgrade: 'websocket',
+      'sec-websocket-version': '13',
+      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+    };
+    const good = { ...t.headers({ host, cookie }), ...ws, origin };
+    expect((await upgradeStatus(t.port, good)).status).toBe(101);
+    // Another website's page, no session, no token, the app's own origin: all refused.
+    expect((await upgradeStatus(t.port, { ...good, origin: 'https://evil.example' })).status).toBe(
+      403,
+    );
+    expect((await upgradeStatus(t.port, { ...good, cookie: '' })).status).toBe(401);
+    const noToken: Record<string, string> = { ...good };
+    delete noToken['cf-access-jwt-assertion'];
+    expect((await upgradeStatus(t.port, noToken)).status).toBe(403);
+    expect((await upgradeStatus(t.port, { ...good, host: hostname })).status).toBe(403);
+    expect(
+      (
+        await upgradeStatus(t.port, {
+          ...good,
+          host: `${hostname}:2096`,
+          origin: `https://${hostname}:2096`,
+        })
+      ).status,
+    ).toBe(404);
+    app.close();
   });
 });
