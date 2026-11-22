@@ -557,3 +557,5 @@ stand, local only).
 </div>
 
 <!-- Topics: ai-coding-agents, claude-code, codex, kanban, project-management, local-first, terminal, mcp, developer-tools -->
+When scc is available, the Overview scanner uses it for line counts and reads file metadata
+separately for sizes and folder totals.

@@ -177,6 +177,9 @@ anything.
 
 ## Gotchas
 
+- PM-1108: project code scans use scc for content counts when available. The built-in
+  scanner still collects file sizes and fills missing line counts for the largest files.
+
 - PM-1107: Files continuation reuses a resumable metadata walk. Keep offsets stable within
   a walk and mark totals partial until it finishes. Directory timestamps prioritize traversal
   only. They cannot establish the newest file in a subtree.

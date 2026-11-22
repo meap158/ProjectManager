@@ -14,6 +14,17 @@ const file = (path: string, language: string | null, code: number, bytes = 100):
 });
 
 describe('aggregate', () => {
+  it('keeps only the ten largest files and preserves input order for ties', () => {
+    const files = Array.from({ length: 20 }, (_, i) =>
+      file(`src/deep/${i}.txt`, null, 0, i < 18 ? 1 : 2),
+    );
+    const stats = aggregate(files, false);
+    expect(stats.largestFiles.map(({ path }) => path)).toEqual(
+      [18, 19, 0, 1, 2, 3, 4, 5, 6, 7].map((i) => `src/deep/${i}.txt`),
+    );
+    expect(stats.folders).toBe(2);
+  });
+
   it('groups by language, counts nested folders and ranks largest files', () => {
     const stats = aggregate(
       [

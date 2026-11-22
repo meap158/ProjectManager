@@ -24,14 +24,20 @@ export interface FileResult {
 
 /** Scans a project's source files. Uses scc for line counts when it is installed. */
 export async function scanCode(root: string): Promise<CodeStats> {
-  const list = await listSourceFiles(root);
-  const results = await mapLimit(list.files, CONCURRENCY, (rel) => analyzeFile(root, rel));
+  const [list, scc] = await Promise.all([listSourceFiles(root), runScc(root)]);
+  const results = await mapLimit(list.files, CONCURRENCY, (rel) => analyzeFile(root, rel, !scc));
   const files = results.filter((r): r is FileResult => r !== null);
   const stats = aggregate(files, list.truncated);
 
-  const scc = await runScc(root);
   if (scc) {
     const linesByPath = new Map(scc.files.map((f) => [f.path, f.lines]));
+    const largestFiles = await Promise.all(
+      stats.largestFiles.map(async (file) => ({
+        ...file,
+        lines:
+          linesByPath.get(file.path) ?? (await analyzeFile(root, file.path))?.lines ?? file.lines,
+      })),
+    );
     return {
       ...stats,
       engine: 'scc',
@@ -41,16 +47,13 @@ export async function scanCode(root: string): Promise<CodeStats> {
       blanks: sum(scc.languages, 'blanks'),
       complexity: sum(scc.languages, 'complexity'),
       languages: scc.languages,
-      largestFiles: stats.largestFiles.map((f) => ({
-        ...f,
-        lines: linesByPath.get(f.path) ?? f.lines,
-      })),
+      largestFiles,
     };
   }
   return stats;
 }
 
-async function analyzeFile(root: string, rel: string): Promise<FileResult | null> {
+async function analyzeFile(root: string, rel: string, parse = true): Promise<FileResult | null> {
   const abs = path.join(root, rel);
   let size: number;
   try {
@@ -71,6 +74,7 @@ async function analyzeFile(root: string, rel: string): Promise<FileResult | null
     blanks: 0,
     complexity: 0,
   };
+  if (!parse) return base;
   const lang = detectLanguage(path.basename(rel));
   if (!lang || size > MAX_PARSE_BYTES) return base;
 
@@ -93,16 +97,22 @@ async function analyzeFile(root: string, rel: string): Promise<FileResult | null
 export function aggregate(files: FileResult[], truncated: boolean): CodeStats {
   const languages = new Map<string, LanguageStats>();
   const folders = new Set<string>();
+  const largest: FileResult[] = [];
   let bytes = 0;
 
   for (const file of files) {
     bytes += file.bytes;
-    const slash = file.path.lastIndexOf('/');
-    if (slash > 0) {
-      // Count every ancestor folder so nested folders without direct files still count.
-      const parts = file.path.slice(0, slash).split('/');
-      for (let i = 1; i <= parts.length; i++) folders.add(parts.slice(0, i).join('/'));
+    let slash = file.path.lastIndexOf('/');
+    while (slash > 0) {
+      const folder = file.path.slice(0, slash);
+      if (folders.has(folder)) break;
+      folders.add(folder);
+      slash = folder.lastIndexOf('/');
     }
+    const largerThan = largest.findIndex((entry) => file.bytes > entry.bytes);
+    if (largerThan !== -1) largest.splice(largerThan, 0, file);
+    else if (largest.length < LARGEST_FILES) largest.push(file);
+    if (largest.length > LARGEST_FILES) largest.pop();
     if (!file.language) continue;
     const lang = languages.get(file.language) ?? {
       name: file.language,
@@ -123,10 +133,11 @@ export function aggregate(files: FileResult[], truncated: boolean): CodeStats {
   }
 
   const languageList = [...languages.values()].sort((a, b) => b.code - a.code);
-  const largestFiles: FileSize[] = [...files]
-    .sort((a, b) => b.bytes - a.bytes)
-    .slice(0, LARGEST_FILES)
-    .map((f) => ({ path: f.path, bytes: f.bytes, lines: f.lines }));
+  const largestFiles: FileSize[] = largest.map((f) => ({
+    path: f.path,
+    bytes: f.bytes,
+    lines: f.lines,
+  }));
 
   return {
     engine: 'builtin',
