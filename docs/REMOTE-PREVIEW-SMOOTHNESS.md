@@ -23,6 +23,13 @@ stream endpoint runs the normal auth gates.
   for ordinary app screens at this size.
 - A local input POST answers in about **10 ms**. The gates are cheap; the wire is not.
 - Static pages cost nothing (identical frames are dropped); only motion costs frames.
+- Under an emulated remote link (150 ms added latency each way, 2 Mbps), steady state after
+  the app loads: input posts answer in about **185 ms** (the latency floor plus ~35 ms of
+  server and Chrome work), and the next new picture after acting arrives in about **380 ms**
+  (roughly one round trip plus capture, encode, delivery and decode). First inputs while the
+  app is still loading are far slower (seconds): that is app load, not the pipeline.
+  Bench harness: `.temp/pm1105-stream-bench.mjs` (scroll fps) and `.temp/pm1105-stopact.mjs`
+  (stop-act latency).
 
 ## Why it lags: the picture cannot update faster than the round trip
 
