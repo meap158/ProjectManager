@@ -80,7 +80,7 @@ requests anyway). Beyond that, any opaque-origin design also has:
 
 So "path prefix plus sandbox" cannot be made native. A real origin served from the root is required.
 
-## Alternative A (lead candidate, needs a spike): one alternate HTTPS port per preview
+## Alternative A (lead candidate, edge support confirmed): one alternate HTTPS port per preview
 
 Serve each preview on its own port of the public hostname, from the root, through the tunnel the
 owner already runs: `https://<public-host>:8443/`, then 2053, 2083, 2087, 2096. Each port is its
@@ -88,10 +88,21 @@ own origin, so the page cannot read this app's storage or call its API from scri
 app is served unmodified from `/`: no URL rewriting, ES modules, `/@vite/client`, `/_next/...`
 and relative URLs all just work, and HMR can run over a WebSocket on the same origin.
 
-What the spike must prove (none of it is measured yet):
+**Any language or stack.** The proxy is a byte-level HTTP and WebSocket reverse proxy that serves the
+app from `/` and rewrites nothing, so it does not care whether the server behind the port is Vite,
+Next, Django, Rails, PHP, Go, .NET or a static server. The only apps outside it speak something
+other than HTTP on that port (raw TCP, a native desktop window), and those were never previewable.
 
-1. The tunnel answers on those ports for the owner's hostname (`curl -I https://<public-host>:8443/`
-   from outside). If it does not, drop this alternative and the answer is C or D below.
+**Measured 2026-11-22 (PM-1110):** `curl -I` from this computer to the owner's tunnel hostname on
+ports 443, 8443, 2053, 2083, 2087 and 2096 gave the same answer on all six: HTTP 302 to the
+Cloudflare Access login for that hostname. So the edge accepts the alternate ports and Access
+guards each one exactly like 443; nothing was configured to get this.
+
+What the spike must still prove (these are not measured yet):
+
+1. The request reaches this app through the tunnel on an alternate port once signed in (the 302
+   above is the edge, before the tunnel). Test with a signed-in browser session. If it does not
+   arrive, drop this alternative and the answer is C or D below.
 2. `Host` arrives as `host:8443`, and Cloudflare Access plus the exact-Host check can be extended to
    `host:<leased port>` without loosening anything else.
 3. A real Vite app and a real Next dev app render, hot reload and keep a login.
