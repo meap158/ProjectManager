@@ -6,14 +6,14 @@ type View = 'pulls' | 'issues';
 
 /** The project's GitHub tab (PM-1112): pull requests and issues, one switch apart. */
 export function GitHubPanel({ projectId, visible }: { projectId: number; visible: boolean }) {
-  const [view, setView] = useState<View>('pulls');
+  const [view, setView] = useState<View>('issues');
   return (
     <div className="github-panel">
       <div className="segmented" role="group" aria-label="GitHub view" style={{ marginBottom: 10 }}>
         {(
           [
-            ['pulls', 'Pull requests'],
             ['issues', 'Issues'],
+            ['pulls', 'Pull requests'],
           ] as const
         ).map(([id, label]) => (
           <button
