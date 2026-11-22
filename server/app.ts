@@ -64,6 +64,14 @@ import {
   PullRequestActionError,
   pullRequests,
 } from './pullRequests.js';
+import {
+  IssueActionError,
+  issueAction,
+  issueActionBody,
+  issueDetail,
+  issues,
+  parseIssueNumber,
+} from './issues.js';
 import { openInFileManager } from './openFolder.js';
 import { GH_LOGIN, ghAccountSettingKey, isLoggedIn } from './ghAccount.js';
 import { getGitIdentity, gitIdentitySettingKey, validateGitIdentity } from './gitIdentity.js';
@@ -957,6 +965,43 @@ export function createApp(
     } catch (error) {
       if (error instanceof PullRequestActionError)
         return c.json({ error: error.message }, error.status);
+      throw error;
+    }
+  });
+
+  // Issues view of the GitHub tab (PM-1112): same gh account and project folder as the PRs.
+  app.get('/projects/:id/issues', async (c) => {
+    const project = store.getProjectRow(db, parseId(c));
+    if (!project) throw new HttpError(404, 'Project not found');
+    const state = c.req.query('state') ?? 'open';
+    if (state !== 'open' && state !== 'closed')
+      throw new HttpError(400, 'state must be open or closed');
+    return c.json(await issues(project.path, state, ghAccountOverride(project.id)));
+  });
+
+  app.get('/projects/:id/issues/:number', async (c) => {
+    const project = store.getProjectRow(db, parseId(c));
+    if (!project) throw new HttpError(404, 'Project not found');
+    const number = parseIssueNumber(c.req.param('number'));
+    if (number === null) throw new HttpError(400, 'Issue number must be a positive integer');
+    try {
+      return c.json(await issueDetail(project.path, number, ghAccountOverride(project.id)));
+    } catch (error) {
+      if (error instanceof IssueActionError) return c.json({ error: error.message }, error.status);
+      throw error;
+    }
+  });
+
+  app.post('/projects/:id/issues/:number/actions', async (c) => {
+    const project = store.getProjectRow(db, parseId(c));
+    if (!project) throw new HttpError(404, 'Project not found');
+    const number = parseIssueNumber(c.req.param('number'));
+    if (number === null) throw new HttpError(400, 'Issue number must be a positive integer');
+    const body = await parseBody(c, issueActionBody);
+    try {
+      return c.json(await issueAction(project.path, number, body, ghAccountOverride(project.id)));
+    } catch (error) {
+      if (error instanceof IssueActionError) return c.json({ error: error.message }, error.status);
       throw error;
     }
   });

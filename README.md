@@ -103,8 +103,9 @@ app server for that session.
 Link sessions to board cards and hand work to an agent. Commits and pull requests move cards
 through **Backlog → To do → In progress → Review → Done**. Code stats, languages, disk usage,
 commit heatmaps and local/remote Git branches sit beside the work (branch reads never fetch or
-change checkout). The **Pull requests** tab shows checks, reviews and mergeability, and merges,
-updates or closes PRs as the repo owner's `gh` account. The **Files** tab browses the project like
+change checkout). The **GitHub** tab has pull requests (checks, reviews and mergeability; merge,
+update or close as the repo owner's `gh` account) and issues (read, comment, close, reopen, or
+turn one into a board card so an agent can resolve it). The **Files** tab browses the project like
 VS Code's explorer and previews Markdown, HTML (up to 25 MB), images, video, audio and code
 (previews can't run scripts). Right-click a file for open, reveal in the file manager, copy path and
 rename (on the computer running ProjectManager only).

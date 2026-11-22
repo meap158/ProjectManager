@@ -27,6 +27,7 @@ anything.
 | `server/boardMcp.ts`           | Scoped agent board tools, process config injection and audit records                       |
 | `scripts/board-mcp.mjs`        | MCP stdio bridge to the live local server                                                  |
 | `server/pullRequests.ts`       | gh-backed pull requests for a project: list, mergeability, and PR actions                  |
+| `server/issues.ts`             | GitHub tab Issues view: gh list/detail, comment/close/reopen (PM-1112)                     |
 | `server/ghAccount.ts`          | Which gh account a project acts as (repo owner's login, via per-call GH_TOKEN)             |
 | `server/gitIdentity.ts`        | Per-project commit author + gh account injected into agent env only (PM-186)               |
 | `server/projectFileActions.ts` | Files tab context menu: rename in place, open/reveal on the host (PM-259)                  |

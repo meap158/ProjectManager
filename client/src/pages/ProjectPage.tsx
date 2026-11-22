@@ -5,7 +5,9 @@ import { CARD_STATUS_LABELS, type ProjectDetail } from '../../../shared/types';
 import { api } from '../api';
 import { remoteWebUrl } from '../gitRemote';
 import { rememberProjectTab } from '../projectTabs';
-import { PullRequestsPanel, prefetchPullRequests } from '../components/PullRequestsPanel';
+import { prefetchPullRequests } from '../components/PullRequestsPanel';
+import { GitHubPanel } from '../components/GitHubPanel';
+import { prefetchIssues } from '../components/IssuesPanel';
 import { AgentsPanel } from '../components/AgentsPanel';
 import { BoardIcon, FoldersIcon, GlobeIcon, GridIcon, TerminalIcon } from '../components/icons';
 import { runningAppsLabel, useRunningApps } from '../runningApps';
@@ -26,14 +28,14 @@ import { formatBytes, formatDate, formatNumber, formatRelative } from '../format
 import { isRemoteClient } from '../remote';
 
 const POLL_MS = 1000;
-const TABS = ['overview', 'board', 'agents', 'files', 'pull-requests'] as const;
+const TABS = ['overview', 'board', 'agents', 'files', 'github'] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
   board: 'Board',
   agents: 'Agents',
   files: 'Files',
-  'pull-requests': 'Pull requests',
+  github: 'GitHub',
 };
 
 /** Fitting tab icons from the shared set: grid (overview), kanban (board), terminal (agents). */
@@ -42,11 +44,13 @@ const TAB_ICONS: Record<Tab, ReactNode> = {
   board: <BoardIcon />,
   agents: <TerminalIcon />,
   files: <FoldersIcon />,
-  'pull-requests': <ExternalIcon />,
+  github: <ExternalIcon />,
 };
 
 function parseTab(value: string | null): Tab {
-  return value === 'board' || value === 'agents' || value === 'pull-requests' || value === 'files'
+  // 'pull-requests' is the tab's old id: saved links and remembered tabs still land here.
+  if (value === 'pull-requests') return 'github';
+  return value === 'board' || value === 'agents' || value === 'github' || value === 'files'
     ? value
     : 'overview';
 }
@@ -208,10 +212,16 @@ export function ProjectPage() {
               aria-selected={tab === t}
               onClick={() => setParams(t === 'overview' ? {} : { tab: t })}
               // GitHub takes about a second: start while the pointer is on its way (PM-294).
-              {...(t === 'pull-requests'
+              {...(t === 'github'
                 ? {
-                    onPointerEnter: () => prefetchPullRequests(id),
-                    onFocus: () => prefetchPullRequests(id),
+                    onPointerEnter: () => {
+                      prefetchPullRequests(id);
+                      prefetchIssues(id);
+                    },
+                    onFocus: () => {
+                      prefetchPullRequests(id);
+                      prefetchIssues(id);
+                    },
                   }
                 : {})}
             >
@@ -262,8 +272,8 @@ export function ProjectPage() {
       <div className="tab-panel" hidden={tab !== 'files'}>
         {tab === 'files' && <ProjectFiles key={id} projectId={id} projectPath={project?.path} />}
       </div>
-      <div className="tab-panel" hidden={tab !== 'pull-requests'}>
-        <PullRequestsPanel key={id} projectId={id} visible={tab === 'pull-requests'} />
+      <div className="tab-panel" hidden={tab !== 'github'}>
+        <GitHubPanel key={id} projectId={id} visible={tab === 'github'} />
       </div>
       <div className="tab-panel" hidden={tab !== 'agents'}>
         <AgentsPanel

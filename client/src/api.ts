@@ -59,6 +59,13 @@ import type {
   ShortcutOverrides,
   WorkspaceLayout,
 } from '../../shared/types';
+import type {
+  IssueAction,
+  IssueActionResult,
+  IssueDetail,
+  IssueListState,
+  IssuesResult,
+} from '../../shared/issues';
 import type { ProviderLimits } from '../../shared/limits';
 import { handleSignedOut } from './remote';
 
@@ -306,6 +313,12 @@ export const api = {
       `/projects/${id}/pull-requests/${number}/actions`,
       action,
     ),
+  issues: (id: number, state: IssueListState = 'open') =>
+    request<IssuesResult>('GET', `/projects/${id}/issues?state=${state}`),
+  issueDetail: (id: number, number: number) =>
+    request<IssueDetail>('GET', `/projects/${id}/issues/${number}`),
+  issueAction: (id: number, number: number, action: IssueAction) =>
+    request<IssueActionResult>('POST', `/projects/${id}/issues/${number}/actions`, action),
   /** Chooses the gh account for a project's pull requests (null: automatic, the repo owner). */
   setPullRequestAccount: (id: number, account: string | null) =>
     request<{ override: string | null }>('PUT', `/projects/${id}/pull-requests/account`, {

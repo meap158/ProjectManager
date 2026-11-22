@@ -2,12 +2,13 @@
 // keeps the section you were in: links to a project open it on the current tab.
 import { useLocation } from 'react-router';
 
-export type ProjectTab = 'overview' | 'board' | 'agents' | 'pull-requests' | 'files';
+export type ProjectTab = 'overview' | 'board' | 'agents' | 'github' | 'files';
 
 const KEY = 'pm-project-tab';
 
 export function parseProjectTab(value: string | null): ProjectTab {
-  return value === 'board' || value === 'agents' || value === 'pull-requests' || value === 'files'
+  if (value === 'pull-requests') return 'github'; // the tab's old id
+  return value === 'board' || value === 'agents' || value === 'github' || value === 'files'
     ? value
     : 'overview';
 }
