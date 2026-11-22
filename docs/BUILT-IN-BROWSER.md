@@ -49,7 +49,7 @@ two in this order: native on an alternate port, then the stream.
    Host with the listener's port, and the preview's own Origin on a write. On plain HTTP the proxy
    drops `Secure`, turns `SameSite=None` into `Lax` and renames readable `__Host-`/`__Secure-`
    cookies, or app sign-ins would silently fail. Plain HTTP is not a secure context, so an app that
-   needs service workers, `crypto.subtle`, the clipboard API or the camera is better in the stream.
+   needs service workers, `crypto.subtle`, the clipboard API or the camera is better in the stream. The **Stream** button beside Reload switches one app to the stream and back.
 
 1. **Its own origin (this computer).** Opened on `localhost`, `127.0.0.1` or `[::1]`, the frame
    loads `http://p<port>.localhost:<our port>` (`server/previewHost.ts`, routed first in
