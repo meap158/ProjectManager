@@ -644,7 +644,8 @@ export function ProjectFiles({
     <div
       ref={paneRef}
       className={`project-files${openFile || openDir !== null ? ' has-file' : ''}${
-        openDir !== null && !openFile ? ' is-folder' : ''
+        // The project root is a folder view too: one layout from Project to any subfolder, no jump.
+        !openFile ? ' is-folder' : ''
       }`}
       style={paneHeight ? ({ '--files-pane-h': `${paneHeight}px` } as CSSProperties) : undefined}
     >
