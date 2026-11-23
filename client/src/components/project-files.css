@@ -386,6 +386,10 @@
     flex: 1;
     min-height: 0;
   }
+  /* This panel scrolls on its own, so the header already stays put; sticky would only push it down. */
+  .project-files.is-folder .fv-sticky {
+    position: static;
+  }
   .project-files.is-folder .fv-results {
     flex: 1;
     min-height: 0;
