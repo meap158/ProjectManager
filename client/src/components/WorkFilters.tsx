@@ -351,8 +351,26 @@ export function WorkFilters({
           aria-label="Search agent work by name or card"
         />
         {filtersActive(filters) && (
-          <button type="button" className="link-button" onClick={() => onChange(NO_FILTERS)}>
-            Clear filters
+          <button
+            type="button"
+            className="link-button work-clear"
+            aria-label="Clear filters"
+            onClick={() => onChange(NO_FILTERS)}
+          >
+            <svg
+              className="work-clear-icon"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+            <span className="work-clear-text">Clear filters</span>
           </button>
         )}
       </div>

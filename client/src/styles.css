@@ -6540,6 +6540,33 @@ body.is-reordering-rows {
     padding: 0 4px;
     white-space: nowrap;
   }
+  /* Clear is a 44px icon in a fourth column beside the pickers, so it costs no row of its own.
+     (While searching, the search takes the row and Clear stays where it was.) */
+  .work-clear-icon {
+    display: none;
+  }
+  .workspace .work-filters.is-expanded:not(.is-searching) .work-filter-extras:has(> .work-clear) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 44px;
+  }
+  .workspace .work-filters.is-expanded:not(.is-searching) .work-filter-extras > .work-clear {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: stretch;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .workspace .work-filters.is-expanded:not(.is-searching) .work-clear .work-clear-icon {
+    display: block;
+  }
+  .workspace .work-filters.is-expanded:not(.is-searching) .work-clear .work-clear-text {
+    display: none;
+  }
 
   .work-list > li {
     display: grid;
