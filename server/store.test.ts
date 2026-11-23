@@ -9,6 +9,7 @@ import {
   updateCard,
   listCardsInFlight,
   listSchedulableCards,
+  oldestOpenCardCreatedAt,
 } from './store.js';
 
 const idle = () => ({ status: 'idle' as const });
@@ -98,4 +99,25 @@ it('loads only schedulable board cards in one all-project or scoped projection',
   } finally {
     db.close();
   }
+});
+
+describe('oldestOpenCardCreatedAt', () => {
+  it('is the creation time of the oldest card that is not done, or null with none', () => {
+    const db = openDb(':memory:');
+    const p = insertProject(db, 'p', process.cwd());
+    expect(oldestOpenCardCreatedAt(db, p)).toBeNull();
+    const old = insertCard(db, p, { title: 'Old', description: '', status: 'done' });
+    const open = insertCard(db, p, { title: 'Open', description: '', status: 'todo' });
+    db.prepare('UPDATE cards SET created_at = ? WHERE id = ?').run(
+      '2026-01-01T00:00:00.000Z',
+      old.id,
+    );
+    db.prepare('UPDATE cards SET created_at = ? WHERE id = ?').run(
+      '2026-03-01T00:00:00.000Z',
+      open.id,
+    );
+    // A done card never counts, however old.
+    expect(oldestOpenCardCreatedAt(db, p)).toBe('2026-03-01T00:00:00.000Z');
+    expect(oldestOpenCardCreatedAt(db, p + 1)).toBeNull();
+  });
 });

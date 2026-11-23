@@ -288,6 +288,14 @@ export function listCards(db: Db, projectId: number): Card[] {
   return rows.map(toCard);
 }
 
+/** When the project's oldest not-done card was created, or null with none (one cheap query). */
+export function oldestOpenCardCreatedAt(db: Db, projectId: number): string | null {
+  const row = db
+    .prepare("SELECT MIN(created_at) AS at FROM cards WHERE project_id = ? AND status != 'done'")
+    .get(projectId) as { at: string | null } | undefined;
+  return row?.at ?? null;
+}
+
 /**
  * Cards that belong to no project (the "All projects" save target, PM-138). An orchestrator that
  * covers every project owns them; one limited to chosen projects does not see them.

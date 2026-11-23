@@ -20,6 +20,7 @@ import {
   getProjectRow,
   getSetting,
   listCards,
+  oldestOpenCardCreatedAt,
   listProjectFolders,
   stalestProject,
   moveCardToTop,
@@ -184,9 +185,9 @@ export class Scanner {
 
   /** Lower bound for history worth reading: the oldest open card (within 90 days). */
   private lookback(projectId: number): string | null {
-    const open = listCards(this.db, projectId).filter((c) => c.status !== 'done');
-    if (open.length === 0) return null;
-    const oldest = Math.min(...open.map((c) => Date.parse(c.createdAt)));
+    const oldestAt = oldestOpenCardCreatedAt(this.db, projectId);
+    if (oldestAt === null) return null;
+    const oldest = Date.parse(oldestAt);
     return new Date(Math.max(oldest, Date.now() - 90 * 86_400_000) - 1000).toISOString();
   }
 
