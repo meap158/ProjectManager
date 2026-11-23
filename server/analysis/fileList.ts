@@ -35,6 +35,56 @@ export const DEFAULT_IGNORED_DIRS = new Set([
   'Temp',
 ]);
 
+/**
+ * Dot folders that hold a project's own source or config, so their untracked files still count.
+ * Any other dot folder (.worktrees, .tools-local, .pnpm-store, .claude, .temp, ...) is tooling or
+ * a copy of the project: its files are skipped unless git tracks them.
+ */
+export const DOT_DIRS_WITH_SOURCE = new Set([
+  '.github',
+  '.gitlab',
+  '.circleci',
+  '.husky',
+  '.devcontainer',
+  '.storybook',
+  '.changeset',
+  '.config',
+]);
+
+/** True when an untracked path sits inside a dot folder that is not worth counting. */
+export function inSkippedDotDir(rel: string): boolean {
+  const parts = rel.split('/');
+  parts.pop(); // The file name itself (.env, .gitignore) is a file, not a folder.
+  return parts.some((p) => p.startsWith('.') && !DOT_DIRS_WITH_SOURCE.has(p));
+}
+
+/**
+ * Other checkouts of this repository that live inside the project folder (`git worktree add`
+ * under .worktrees or .claude/worktrees): relative paths with forward slashes. Counting them
+ * duplicates every file once per checkout and is the main cause of slow scans.
+ */
+export async function linkedWorktrees(root: string): Promise<string[]> {
+  try {
+    const { stdout } = await run('git', ['worktree', 'list', '--porcelain'], {
+      cwd: root,
+      timeoutMs: 15_000,
+    });
+    const out: string[] = [];
+    for (const line of stdout.split('\n')) {
+      if (!line.startsWith('worktree ')) continue;
+      const rel = path.relative(path.resolve(root), path.resolve(line.slice(9).trim()));
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+        out.push(rel.replaceAll('\\', '/'));
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+const inside = (rel: string, dirs: readonly string[]) =>
+  dirs.some((d) => rel === d || rel.startsWith(`${d}/`));
+
 export const MAX_SOURCE_FILES = 50_000;
 
 export interface SourceFileList {
@@ -51,21 +101,26 @@ export interface SourceFileList {
 export async function listSourceFiles(root: string): Promise<SourceFileList> {
   if (await isGitRepo(root)) {
     try {
-      const { stdout } = await run(
-        'git',
-        [
-          '-c',
-          'core.quotepath=off',
-          'ls-files',
-          '-z',
-          '--cached',
-          '--others',
-          '--exclude-standard',
-        ],
-        { cwd: root },
-      );
+      const ls = (flags: string[]) =>
+        run('git', ['-c', 'core.quotepath=off', 'ls-files', '-z', ...flags], { cwd: root }).then(
+          (r) => r.stdout.split('\0').filter(Boolean),
+        );
+      const [tracked, untracked, worktrees] = await Promise.all([
+        ls(['--cached']),
+        ls(['--others', '--exclude-standard']),
+        linkedWorktrees(root),
+      ]);
       // ls-files lists deleted-but-tracked files too; existence is checked when stat-ing later.
-      const files = [...new Set(stdout.split('\0').filter(Boolean))];
+      // Untracked files in tooling dot folders and in other checkouts of the repo are not the
+      // project's own code; tracked files always count.
+      const files = [
+        ...new Set([
+          ...tracked.filter((f) => !inside(f, worktrees)),
+          ...untracked.filter(
+            (f) => !f.endsWith('/') && !inside(f, worktrees) && !inSkippedDotDir(f),
+          ),
+        ]),
+      ];
       const truncated = files.length > MAX_SOURCE_FILES;
       return { files: files.slice(0, MAX_SOURCE_FILES), fromGit: true, truncated };
     } catch {
@@ -90,7 +145,8 @@ async function walkSourceFiles(root: string): Promise<SourceFileList> {
     for await (const entry of dir) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (!DEFAULT_IGNORED_DIRS.has(entry.name)) stack.push(childRel);
+        const dot = entry.name.startsWith('.') && !DOT_DIRS_WITH_SOURCE.has(entry.name);
+        if (!DEFAULT_IGNORED_DIRS.has(entry.name) && !dot) stack.push(childRel);
       } else if (entry.isFile()) {
         if (files.length >= MAX_SOURCE_FILES) {
           truncated = true;
