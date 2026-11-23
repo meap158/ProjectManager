@@ -58,8 +58,12 @@ export function scanChildCommand(
 }
 
 /** The three scans in-process: the fallback, and what tests run directly. */
-export async function scanProjectInline(root: string): Promise<ScanParts> {
-  const [code, disk, git] = await Promise.all([scanCode(root), scanDisk(root), scanGit(root)]);
+export async function scanProjectInline(root: string, cacheDir?: string): Promise<ScanParts> {
+  const [code, disk, git] = await Promise.all([
+    scanCode(root, cacheDir),
+    scanDisk(root),
+    scanGit(root),
+  ]);
   return { code, disk, git };
 }
 
@@ -85,7 +89,7 @@ export function parseAnswer(
 }
 
 /** One project's scan: in a child process when possible, in-process when the child cannot run. */
-export async function scanProject(root: string): Promise<ScanParts> {
+export async function scanProject(root: string, cacheDir?: string): Promise<ScanParts> {
   const self = fileURLToPath(import.meta.url);
   // Dev only: the loader sits in the repo's node_modules, three levels up from this file.
   const loader = path.resolve(self, '../../../node_modules/tsx/dist/loader.mjs');
@@ -95,13 +99,13 @@ export async function scanProject(root: string): Promise<ScanParts> {
       offThreadBroken = true;
       console.warn('[scan] child scans unavailable (no tsx loader); running in-process');
     }
-    return scanProjectInline(root);
+    return scanProjectInline(root, cacheDir);
   }
   const startedAt = Date.now();
   const answer = await new Promise<{ stdout: string; error: Error | null }>((resolve) => {
     execFile(
       command.exec,
-      [...command.args, root],
+      [...command.args, root, ...(cacheDir ? [cacheDir] : [])],
       { timeout: CHILD_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true },
       (error, stdout) => resolve({ stdout: String(stdout ?? ''), error: (error as Error) ?? null }),
     );
@@ -120,5 +124,5 @@ export async function scanProject(root: string): Promise<ScanParts> {
     offThreadBroken = true;
     console.warn(`[scan] scan child failed to start (${why}); running in-process from now on`);
   }
-  return scanProjectInline(root);
+  return scanProjectInline(root, cacheDir);
 }

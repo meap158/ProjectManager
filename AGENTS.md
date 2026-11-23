@@ -189,6 +189,8 @@ anything.
 
 - PM-1108: project code scans use scc for content counts when available. The built-in
   scanner still collects file sizes and fills missing line counts for the largest files.
+  Built-in counts are cached under the app's data directory. Bump the cache version
+  when changing language detection or counting rules.
 
 - PM-1107: Files continuation reuses a resumable metadata walk. Keep offsets stable within
   a walk and mark totals partial until it finishes. Directory timestamps prioritize traversal

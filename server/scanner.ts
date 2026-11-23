@@ -47,7 +47,10 @@ export class Scanner {
   private runningScans = 0;
   private waitingScans: (() => void)[] = [];
 
-  constructor(private db: Db) {}
+  constructor(
+    private db: Db,
+    private codeCacheDir?: string,
+  ) {}
 
   state(projectId: number): ScanState {
     return this.states.get(projectId) ?? IDLE;
@@ -101,7 +104,7 @@ export class Scanner {
 
     // In a child process: the scan's CPU must not block the loop that serves keystrokes and
     // terminal streams (scanRunner.ts falls back in-process when the child cannot run).
-    const { code, disk, git } = await scanProject(project.path);
+    const { code, disk, git } = await scanProject(project.path, this.codeCacheDir);
 
     // Card references (shared with the commit watcher, so cards follow commits without a scan).
     if (!getProjectRow(this.db, projectId)) return [];

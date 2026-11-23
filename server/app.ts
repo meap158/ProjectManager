@@ -224,7 +224,7 @@ export function createApp(
     cpuBudget?: boolean;
   } = {},
 ): AppWithAgents {
-  const scanner = new Scanner(db);
+  const scanner = new Scanner(db, options.dataDir && path.join(options.dataDir, 'code-cache'));
   // Agent sessions/runs persist in SQLite + log files; the supervisor relaunches
   // supervised work after restarts and reboots (Quil-style). Tests pass a temp
   // dataDir; production passes config.dataDir from index.ts.

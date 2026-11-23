@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { aggregate, mapLimit, type FileResult } from './codeScan.js';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { aggregate, mapLimit, scanCode, type FileResult } from './codeScan.js';
 import { parseSccOutput } from './scc.js';
 
 const file = (path: string, language: string | null, code: number, bytes = 100): FileResult => ({
@@ -11,6 +14,28 @@ const file = (path: string, language: string | null, code: number, bytes = 100):
   comments: 1,
   blanks: 1,
   complexity: 2,
+});
+
+it('reuses unchanged counts and updates edited and removed files', async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'pm-code-cache-'));
+  const root = path.join(temp, 'project');
+  const cache = path.join(temp, 'cache');
+  vi.stubEnv('SCC', 'off');
+  try {
+    await mkdir(root);
+    const source = path.join(root, 'main.ts');
+    await writeFile(source, 'const a = 1;\n');
+    const cold = await scanCode(root, cache);
+    expect(cold.code).toBe(1);
+    expect(await scanCode(root, cache)).toEqual(cold);
+    await writeFile(source, 'const a = 1;\nconst b = 2;\n');
+    expect((await scanCode(root, cache)).code).toBe(2);
+    await rm(source);
+    expect((await scanCode(root, cache)).code).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 describe('aggregate', () => {

@@ -560,3 +560,5 @@ stand, local only).
 <!-- Topics: ai-coding-agents, claude-code, codex, kanban, project-management, local-first, terminal, mcp, developer-tools -->
 When scc is available, the Overview scanner uses it for line counts and reads file metadata
 separately for sizes and folder totals.
+The built-in code scanner caches line counts in ProjectManager's data directory and checks
+file metadata before reusing them on a later scan.

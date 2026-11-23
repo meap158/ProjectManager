@@ -1,15 +1,19 @@
 import { open, stat } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 import path from 'node:path';
 import type { CodeStats, FileSize, LanguageStats } from '../../shared/types.js';
 import { listSourceFiles } from './fileList.js';
 import { detectLanguage } from './languages.js';
 import { countLines } from './lineCounter.js';
 import { runScc } from './scc.js';
+import { openCodeCache } from './codeCache.js';
 
 /** Files larger than this are counted for size but not parsed for lines. */
 const MAX_PARSE_BYTES = 2 * 1024 * 1024;
 const CONCURRENCY = 32;
 const LARGEST_FILES = 10;
+const fingerprint = (info: Stats) =>
+  `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
 
 export interface FileResult {
   path: string;
@@ -23,9 +27,13 @@ export interface FileResult {
 }
 
 /** Scans a project's source files. Uses scc for line counts when it is installed. */
-export async function scanCode(root: string): Promise<CodeStats> {
+export async function scanCode(root: string, cacheDir?: string): Promise<CodeStats> {
   const [list, scc] = await Promise.all([listSourceFiles(root), runScc(root)]);
-  const results = await mapLimit(list.files, CONCURRENCY, (rel) => analyzeFile(root, rel, !scc));
+  const cache = !scc && cacheDir ? await openCodeCache(root, cacheDir) : undefined;
+  const results = await mapLimit(list.files, CONCURRENCY, (rel) =>
+    analyzeFile(root, rel, !scc, cache),
+  );
+  await cache?.save();
   const files = results.filter((r): r is FileResult => r !== null);
   const stats = aggregate(files, list.truncated);
 
@@ -53,13 +61,20 @@ export async function scanCode(root: string): Promise<CodeStats> {
   return stats;
 }
 
-async function analyzeFile(root: string, rel: string, parse = true): Promise<FileResult | null> {
+async function analyzeFile(
+  root: string,
+  rel: string,
+  parse = true,
+  cache?: Awaited<ReturnType<typeof openCodeCache>>,
+): Promise<FileResult | null> {
   const abs = path.join(root, rel);
   let size: number;
+  let stamp: string | undefined;
   try {
     const info = await stat(abs);
     if (!info.isFile()) return null;
     size = info.size;
+    if (cache) stamp = fingerprint(info);
   } catch {
     return null; // Deleted since listing, broken symlink, permission denied...
   }
@@ -77,12 +92,18 @@ async function analyzeFile(root: string, rel: string, parse = true): Promise<Fil
   if (!parse) return base;
   const lang = detectLanguage(path.basename(rel));
   if (!lang || size > MAX_PARSE_BYTES) return base;
+  const counts = stamp === undefined ? undefined : cache?.get(base.path, stamp);
+  if (counts) {
+    const [lines, code, comments, blanks, complexity] = counts;
+    return { ...base, language: lang.name, lines, code, comments, blanks, complexity };
+  }
 
   let buffer: Buffer;
   try {
     const handle = await open(abs, 'r');
     try {
       buffer = await handle.readFile();
+      if (stamp !== undefined && fingerprint(await handle.stat()) !== stamp) stamp = undefined;
     } finally {
       await handle.close();
     }
@@ -91,7 +112,9 @@ async function analyzeFile(root: string, rel: string, parse = true): Promise<Fil
   }
   if (buffer.subarray(0, 8000).includes(0)) return base; // Binary despite the extension.
 
-  return { ...base, language: lang.name, ...countLines(buffer.toString('utf8'), lang) };
+  const result = { ...base, language: lang.name, ...countLines(buffer.toString('utf8'), lang) };
+  if (stamp !== undefined) cache?.put(base.path, stamp, result);
+  return result;
 }
 
 export function aggregate(files: FileResult[], truncated: boolean): CodeStats {

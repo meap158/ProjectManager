@@ -14,7 +14,11 @@ if (!root) {
   process.exitCode = 2;
 } else {
   try {
-    const [code, disk, git] = await Promise.all([scanCode(root), scanDisk(root), scanGit(root)]);
+    const [code, disk, git] = await Promise.all([
+      scanCode(root, process.argv[3]),
+      scanDisk(root),
+      scanGit(root),
+    ]);
     // A single write drains before exit (exitCode, not exit, so the pipe is not cut mid-line).
     process.stdout.write(JSON.stringify({ ok: true, code, disk, git }) + '\n');
     process.exitCode = 0;
