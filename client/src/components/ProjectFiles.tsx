@@ -25,7 +25,7 @@ import { formatBytes, formatRelative } from '../format';
 import { AUTO_LOAD_BYTES, downloadManagersPossible, loadOpaqueMedia } from '../lib/opaqueMedia';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { ConfirmDelete } from './ConfirmDelete';
-import { DownloadIcon, MoreIcon } from './icons';
+import { DownloadIcon, MoreIcon, RefreshIcon } from './icons';
 import { FolderView } from './FolderView';
 import { ChevronIcon, FileTypeIcon, iconFor } from './fileIcons';
 import './project-files.css';
@@ -664,16 +664,35 @@ export function ProjectFiles({
             className="btn"
             onClick={refresh}
             title="Read the open folders again"
+            aria-label="Refresh"
           >
-            Refresh
+            <span className="files-tool-icon" aria-hidden="true">
+              <RefreshIcon size={15} />
+            </span>
+            <span className="files-tool-text">Refresh</span>
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => setExpanded(new Set(['']))}
             title="Collapse all folders"
+            aria-label="Collapse"
           >
-            Collapse
+            <svg
+              className="files-tool-icon"
+              viewBox="0 0 16 16"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 7l4-4 4 4M4 13l4-4 4 4" />
+            </svg>
+            <span className="files-tool-text">Collapse</span>
           </button>
         </div>
         {error && <div className="error-banner">{error}</div>}

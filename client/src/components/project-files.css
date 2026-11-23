@@ -35,6 +35,30 @@
 .files-toolbar .btn {
   flex: none;
 }
+/* Phones: Refresh and Collapse are icons, so the filter field gets the width. */
+.files-tool-icon {
+  display: none;
+}
+@media (max-width: 768px) {
+  .files-toolbar .files-tool-icon {
+    display: inline-block;
+  }
+  .files-toolbar .files-tool-text {
+    display: none;
+  }
+  .files-toolbar .files-filter {
+    height: 44px;
+    font-size: 16px; /* Stops iPhone zooming in on focus. */
+  }
+  .files-toolbar .btn {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+}
 .files-tree {
   flex: 1;
   min-height: 0;

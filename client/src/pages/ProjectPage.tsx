@@ -9,7 +9,14 @@ import { prefetchPullRequests } from '../components/PullRequestsPanel';
 import { GitHubPanel } from '../components/GitHubPanel';
 import { prefetchIssues } from '../components/IssuesPanel';
 import { AgentsPanel } from '../components/AgentsPanel';
-import { BoardIcon, FoldersIcon, GlobeIcon, GridIcon, TerminalIcon } from '../components/icons';
+import {
+  BoardIcon,
+  FoldersIcon,
+  GlobeIcon,
+  GridIcon,
+  RefreshIcon,
+  TerminalIcon,
+} from '../components/icons';
 import { runningAppsLabel, useRunningApps } from '../runningApps';
 import { ProjectFiles } from '../components/ProjectFiles';
 import {
@@ -181,8 +188,15 @@ export function ProjectPage() {
             <span className="faint" style={{ fontSize: 12.5 }}>
               {scanning ? 'Scanning…' : `Scanned ${formatRelative(project.lastScannedAt)}`}
             </span>
-            <button className="btn" onClick={rescan} disabled={scanning || project.missing}>
-              {scanning ? <span className="spinner" /> : '↻'} Refresh
+            <button
+              className="btn"
+              onClick={rescan}
+              disabled={scanning || project.missing}
+              aria-label="Refresh"
+              title="Scan the project again"
+            >
+              {scanning ? <span className="spinner" /> : <RefreshIcon size={15} />}
+              <span className="phone-hide">Refresh</span>
             </button>
             <ConfirmDelete
               label="Stop tracking this project"
