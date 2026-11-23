@@ -146,7 +146,27 @@ export class SessionSupervision {
     );
     return this.inspect(owner, id);
   }
+  /**
+   * Usage readings per provider and login, kept for a few seconds. Every supervised session asks
+   * on every check, and each answer rebuilds the whole accounts state (credential files and usage
+   * folders read synchronously): with dozens of sessions that blocked the event loop for seconds
+   * at a time. The readings change over minutes, so a short reuse loses nothing.
+   */
+  private quotaCache = new Map<string, ProviderLimits[]>();
+  /** Ticks running right now; the cache is used only while one is (see `tick`). */
+  private ticking = 0;
   private quota(session: AgentSession): ProviderLimits[] {
+    // Only Codex and Claude rebuild the accounts state; the others are cheap and change mid-check.
+    if (!this.ticking || (session.providerId !== 'codex' && session.providerId !== 'claude'))
+      return this.readQuota(session);
+    const cacheKey = `${session.providerId}:${session.codexAccountId ?? 'default'}`;
+    const hit = this.quotaCache.get(cacheKey);
+    if (hit) return hit;
+    const value = this.readQuota(session);
+    this.quotaCache.set(cacheKey, value);
+    return value;
+  }
+  private readQuota(session: AgentSession): ProviderLimits[] {
     // Grok (PM-413): the live login's billing reading. Grok sessions use the login that was live
     // when they started; rotation restarts them on a switch, a manual switch asks the user to.
     if (session.providerId === 'grok') {
@@ -262,6 +282,8 @@ export class SessionSupervision {
     ) {
       this.quotaReads.set(quotaKey, Date.now());
       if (this.quotaReads.size > 100) this.quotaReads.delete(this.quotaReads.keys().next().value!);
+      // The refresh below changes the reading: the next look must not reuse the old one.
+      this.quotaCache.delete(quotaKey);
       try {
         if (session.providerId === 'codex')
           await this.supervisor.refreshCodexAccountsUsage(session.codexAccountId ?? undefined);
@@ -404,15 +426,23 @@ export class SessionSupervision {
     });
     const offset = (this.cursors.get(owner) ?? 0) % Math.max(1, sessions.length);
     this.cursors.set(owner, offset + 50);
-    for (let index = 0; index < Math.min(50, sessions.length); index++) {
-      const session = sessions[(offset + index) % sessions.length]!;
-      try {
-        if (!alive()) return;
-        const state = await this.check(owner, session.id);
-        if (alive() && state.canContinue) this.continue(owner, session.id, true);
-      } catch (error) {
-        if (!(error instanceof AgentError)) console.error('[orchestrator-supervision]', error);
+    // One reading of each login's usage for the whole round, not one per session.
+    if (!this.ticking) this.quotaCache.clear();
+    this.ticking++;
+    try {
+      for (let index = 0; index < Math.min(50, sessions.length); index++) {
+        const session = sessions[(offset + index) % sessions.length]!;
+        try {
+          if (!alive()) return;
+          const state = await this.check(owner, session.id);
+          if (alive() && state.canContinue) this.continue(owner, session.id, true);
+        } catch (error) {
+          if (!(error instanceof AgentError)) console.error('[orchestrator-supervision]', error);
+        }
       }
+    } finally {
+      this.ticking--;
+      if (!this.ticking) this.quotaCache.clear();
     }
   }
 }
