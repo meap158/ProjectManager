@@ -3,7 +3,21 @@
 // SCC=off.
 
 import type { LanguageStats } from '../../shared/types.js';
+import { readdir } from 'node:fs/promises';
+import { DOT_DIRS_WITH_SOURCE } from './fileList.js';
 import { isAvailable, run } from './exec.js';
+
+/** Top-level dot folders scc should not walk (same rule as the file list: tooling and worktrees). */
+export async function sccExcludedDirs(root: string): Promise<string[]> {
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    return entries
+      .filter((e) => e.isDirectory() && e.name.startsWith('.') && !DOT_DIRS_WITH_SOURCE.has(e.name))
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
 
 interface SccFile {
   Location: string;
@@ -29,9 +43,11 @@ export interface SccResult {
 export async function runScc(root: string): Promise<SccResult | null> {
   if (process.env.SCC === 'off' || !(await isAvailable('scc'))) return null;
   try {
-    const { stdout } = await run('scc', ['--format', 'json', '--by-file', '--no-cocomo', '.'], {
-      cwd: root,
-    });
+    const skip = await sccExcludedDirs(root);
+    const args = ['--format', 'json', '--by-file', '--no-cocomo'];
+    // --exclude-dir replaces scc's own default list, so keep version control folders in it.
+    args.push('--exclude-dir', ['.git', '.hg', '.svn', ...skip].join(','));
+    const { stdout } = await run('scc', [...args, '.'], { cwd: root });
     return parseSccOutput(stdout);
   } catch (error) {
     console.warn(`[scan] scc failed, using built-in counter: ${(error as Error).message}`);
