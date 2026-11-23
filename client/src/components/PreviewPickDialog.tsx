@@ -11,6 +11,7 @@ import type { AgentSession } from '../../../shared/types';
 import type { OrchestratorConfig } from '../../../shared/orchestrator';
 import { api } from '../api';
 import { sendMessageToSession } from '../sessionSend';
+import { droppedFiles, isImageFile, prepareImage } from '../sessionImages';
 import { AnnotatedShot } from './AnnotatedShot';
 import { scaleShapes, type Shape } from './Markup';
 import { Dropdown } from './Dropdown';
@@ -234,6 +235,8 @@ export async function sendPreviewMessage(
   session: AgentSession,
   text: string,
   screenshotData: string | null,
+  /** Pictures the owner added or pasted, uploaded after the annotated screenshot. */
+  extraImages: readonly { name: string; type: string; data: string }[] = [],
 ): Promise<boolean> {
   const imagePaths: string[] = [];
   if (screenshotData) {
@@ -243,6 +246,11 @@ export async function sendPreviewMessage(
       data: screenshotData,
     });
     if (!path) throw new Error('The screenshot upload did not return a file path.');
+    imagePaths.push(path);
+  }
+  for (const image of extraImages) {
+    const { path } = await api.uploadSessionImage(session.id, image);
+    if (!path) throw new Error(`The upload of ${image.name} did not return a file path.`);
     imagePaths.push(path);
   }
   return sendMessageToSession(session, text, imagePaths);
@@ -273,6 +281,9 @@ export function rankSessions(
         (b.lastInputAt ?? '').localeCompare(a.lastInputAt ?? ''),
     );
 }
+
+/** Pictures one message can carry besides the annotated screenshot. */
+const MAX_EXTRA_IMAGES = 6;
 
 export function PreviewPickDialog({
   page,
@@ -313,6 +324,26 @@ export function PreviewPickDialog({
     ),
   );
   const [status, setStatus] = useState<string | null>(null);
+  // Pictures added with the button or pasted, sent after the annotated screenshot.
+  const [extras, setExtras] = useState<{ id: number; name: string; type: string; data: string }[]>(
+    [],
+  );
+  const extraId = useRef(0);
+  const picker = useRef<HTMLInputElement>(null);
+  const addImages = useCallback(async (files: File[]) => {
+    try {
+      const prepared = await Promise.all(files.filter(isImageFile).map(prepareImage));
+      setExtras((prev) =>
+        [...prev, ...prepared.map((p) => ({ ...p, id: ++extraId.current }))].slice(
+          0,
+          MAX_EXTRA_IMAGES,
+        ),
+      );
+      setStatus(null);
+    } catch (e) {
+      setStatus(`Could not add the image: ${(e as Error).message}`);
+    }
+  }, []);
   const [busy, setBusy] = useState(false);
   const [orchestrators, setOrchestrators] = useState<OrchestratorConfig[]>([]);
   // The screenshot, retaken by the server at the page's size and scroll (PM-311).
@@ -426,7 +457,12 @@ export function PreviewPickDialog({
         throw new Error(
           'Could not prepare the annotated screenshot. Turn Screenshot off to send without it.',
         );
-      const queued = await sendPreviewMessage(chosen, text, data || null);
+      const queued = await sendPreviewMessage(
+        chosen,
+        text,
+        data || null,
+        extras.map(({ name, type, data: base64 }) => ({ name, type, data: base64 })),
+      );
       setStatus(
         queued
           ? `Queued for ${chosen.name}: it is down and gets it on relaunch.`
@@ -451,6 +487,12 @@ export function PreviewPickDialog({
         onSubmit={(e) => {
           e.preventDefault();
           void send();
+        }}
+        onPaste={(e) => {
+          const images = droppedFiles(e.clipboardData).filter(isImageFile);
+          if (!images.length) return; // Text pastes as usual.
+          e.preventDefault();
+          void addImages(images);
         }}
       >
         <div className="dialog-body">
@@ -483,6 +525,41 @@ export function PreviewPickDialog({
               onChange={(e) => setRequest(e.target.value)}
               autoFocus
             />
+            <div className="pick-extras">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={extras.length >= MAX_EXTRA_IMAGES}
+                onClick={() => picker.current?.click()}
+              >
+                Add image
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                aria-label="Add images"
+                onChange={(e) => {
+                  void addImages([...(e.target.files ?? [])]);
+                  e.target.value = '';
+                }}
+              />
+              {extras.length === 0 && <span className="faint pick-note">or paste one here</span>}
+              {extras.map((image) => (
+                <span key={image.id} className="pick-extra">
+                  <img src={`data:${image.type};base64,${image.data}`} alt={image.name} />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${image.name}`}
+                    onClick={() => setExtras((prev) => prev.filter((p) => p.id !== image.id))}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
           </div>
 
           <section className="pick-shot" aria-label="Screenshot">

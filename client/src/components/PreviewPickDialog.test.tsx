@@ -223,6 +223,66 @@ describe('the picked element (PM-311)', () => {
     expect(api.sendSessionInput).toHaveBeenCalledWith(3, '\x1b[200~C:\\preview.png\x1b[201~');
   });
 
+  it('uploads added pictures after the annotated screenshot, each by its path', async () => {
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.sendSessionInput).mockClear();
+    vi.mocked(api.uploadSessionImage)
+      .mockResolvedValueOnce({ path: 'C:\\shot.png' })
+      .mockResolvedValueOnce({ path: 'C:\\extra.png' });
+    await sendPreviewMessage(session(3, 7, { name: 'Builder' }), 'Look', 'c2hvdA==', [
+      { name: 'extra.png', type: 'image/png', data: 'ZXh0cmE=' },
+    ]);
+    expect(vi.mocked(api.uploadSessionImage).mock.calls.map((c) => c[1].name)).toEqual([
+      'preview-annotation.png',
+      'extra.png',
+    ]);
+    expect(vi.mocked(api.sendSessionInput).mock.calls.map((call) => call[1])).toEqual([
+      '\x1b[200~C:\\shot.png\x1b[201~',
+      '\x1b[200~C:\\extra.png\x1b[201~',
+      '\x1b[200~Look\x1b[201~',
+      '\r',
+    ]);
+  });
+
+  it('takes a pasted picture, shows it and sends it with the message', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: () => null },
+        blob: async () => new Blob(['captured page']),
+      })),
+    );
+    vi.mocked(api.uploadSessionImage).mockClear();
+    vi.mocked(api.uploadSessionImage).mockResolvedValue({ path: 'C:\\any.png' });
+    vi.mocked(api.listAllSessions).mockResolvedValue([session(3, 7, { name: 'Builder' })]);
+    render(
+      <PreviewPickDialog
+        page={parsePicked(raw)!}
+        element={parsePicked(raw)!}
+        marks={[]}
+        projectId={7}
+        projectNames={new Map([[7, 'OmniProbe']])}
+        onClose={() => {}}
+      />,
+    );
+    const request = await screen.findByLabelText('What should change?');
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'pasted.png', { type: 'image/png' });
+    fireEvent.paste(request, { clipboardData: { files: [file], items: [] } });
+    expect(await screen.findByRole('img', { name: 'pasted.png' })).toBeTruthy();
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(api.uploadSessionImage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.uploadSessionImage).mock.calls.map((c) => c[1].name)).toEqual([
+      'preview-annotation.png',
+      'pasted.png',
+    ]);
+  });
+
   it("lists running sessions, the app's project first, then the most recently messaged", () => {
     const ranked = rankSessions(
       [
