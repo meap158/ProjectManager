@@ -1,6 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatItem } from '../../shared/types.js';
 import { QuestionCache, askedQuestion, lastReplyText } from './questions.js';
+import { readProviderTranscript } from './providerTranscripts.js';
+
+vi.mock('./providerTranscripts.js', () => ({
+  readProviderTranscript: vi.fn(async () => ({
+    items: [{ id: 'a', kind: 'assistant', text: 'Done. Should I merge it?' }],
+    next: 1,
+    reset: false,
+    supported: true,
+  })),
+}));
 
 // Ends of real replies from running sessions (Oct 2026), labelled by whether they wait on you.
 const ASKING: [string, RegExp][] = [
@@ -103,5 +113,29 @@ describe('QuestionCache', () => {
     expect(cache.get(1, 'v3', 't2')).toBeNull();
     await new Promise((r) => setTimeout(r, 0));
     expect(cache.get(1, 'v3', 't2')).toBeNull(); // No transcript for a shell: nothing asked.
+  });
+});
+
+describe('QuestionCache provider reads', () => {
+  it('reads an OpenCode conversation at most once in a while, again after you send a message', async () => {
+    const read = vi.mocked(readProviderTranscript);
+    read.mockClear();
+    const cache = new QuestionCache(() => ({
+      providerId: 'opencode',
+      resumeJson: '{"sessionId":"s1"}',
+      cwd: '/project',
+    }));
+    cache.get(1, 'v1', 't1');
+    await new Promise((r) => setTimeout(r, 0));
+    // Redraws change the version again and again: no new database read.
+    for (const v of ['v2', 'v3', 'v4']) {
+      cache.get(1, v, 't1');
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+    // Your message ends the turn: the next look reads again.
+    cache.get(1, 'v5', 't2');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

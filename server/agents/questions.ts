@@ -126,7 +126,14 @@ export interface QuestionSource {
 export class QuestionCache {
   private entries = new Map<
     number,
-    { version: string; turn: string; question: string | null; file?: string; size?: number }
+    {
+      version: string;
+      turn: string;
+      question: string | null;
+      file?: string;
+      size?: number;
+      readAt?: number;
+    }
   >();
   private reading = new Set<number>();
 
@@ -172,9 +179,21 @@ export class QuestionCache {
         return;
       }
       if (['opencode', 'grok', 'antigravity'].includes(src.providerId)) {
+        // These read the whole conversation (a synchronous database query), and every redraw of
+        // the screen changes `version`: at most one read per session in a while, unless you sent a
+        // message since (the earlier question is answered).
+        if (previous?.readAt && previous.turn === turn && Date.now() - previous.readAt < 15_000) {
+          this.entries.set(id, { ...previous, version });
+          return;
+        }
         const { items } = await readProviderTranscript(src.providerId, src.resumeJson, src.cwd);
         const reply = lastReplyText(items);
-        this.entries.set(id, { version, turn, question: reply ? askedQuestion(reply) : null });
+        this.entries.set(id, {
+          version,
+          turn,
+          readAt: Date.now(),
+          question: reply ? askedQuestion(reply) : null,
+        });
         return;
       }
       // Shells and custom commands keep no transcript: menus on screen still count (tailState).
