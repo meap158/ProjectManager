@@ -6545,6 +6545,11 @@ body.is-reordering-rows {
   .work-clear-icon {
     display: none;
   }
+  /* The open filter sheet already has its Clear icon: the empty message drops its own link. */
+  .workspace:has(.work-filters.is-expanded:not(.is-searching) .work-clear) .work-empty-clear,
+  .workspace:has(.work-filters.is-expanded:not(.is-searching) .work-clear) .work-empty-sep {
+    display: none;
+  }
   .workspace .work-filters.is-expanded:not(.is-searching) .work-filter-extras:has(> .work-clear) {
     grid-template-columns: repeat(3, minmax(0, 1fr)) 44px;
   }

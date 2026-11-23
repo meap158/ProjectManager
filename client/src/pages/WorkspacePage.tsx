@@ -1693,8 +1693,12 @@ function WorkList({
           </p>
         ) : items.length === 0 ? (
           <p className="faint" style={{ margin: 0 }}>
-            No agent work matches these filters ·{' '}
-            <button type="button" className="link-button" onClick={() => setFilters(NO_FILTERS)}>
+            No agent work matches these filters<span className="work-empty-sep"> · </span>
+            <button
+              type="button"
+              className="link-button work-empty-clear"
+              onClick={() => setFilters(NO_FILTERS)}
+            >
               Clear filters
             </button>
           </p>
