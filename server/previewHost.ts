@@ -18,7 +18,9 @@ import { randomBytes } from 'node:crypto';
 //  - The origin differs from the app's (`localhost:<our port>`), so the previewed page cannot read
 //    this app's API or storage, and the app's cookies never reach it (cookies are host-scoped).
 //  - Targets are always 127.0.0.1; the port comes from the host name and is checked like the path
-//    mode's (1024+, never this app's own ports). Redirects off the app are refused.
+//    mode's (1024+, never this app's own ports). Redirects off the app are refused. A redirect that
+//    only renames this machine and keeps the same path is followed here (loopbackHostRedirect):
+//    handing it to the frame would request the same preview URL again and loop.
 //  - A WebSocket upgrade must come from the preview's own origin (or no browser origin at all), so
 //    another website cannot ride the proxy to a local dev server's socket.
 
@@ -56,7 +58,10 @@ export function rewriteAppLocation(location: string, port: number): string | nul
   if (location.startsWith('/') || !/^[a-z][a-z0-9+.-]*:/i.test(location)) return location;
   try {
     const url = new URL(location);
-    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    // Node's hostname for an IPv6 URL is "[::1]" here and "::1" on other versions. Accept both.
+    const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(
+      url.hostname.toLowerCase(),
+    );
     if (url.protocol === 'http:' && loopback && Number(url.port || 80) === port) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
@@ -64,6 +69,42 @@ export function rewriteAppLocation(location: string, port: number): string | nul
     // Malformed: refused below.
   }
   return null;
+}
+
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+const MAX_HOST_FOLLOWS = 2;
+
+/**
+ * A redirect that only renames this machine (localhost, 127.0.0.1, ::1) and keeps the same path.
+ * Returns the Host to retry with. The browser must not see it: the preview would send the original
+ * Host again, the app would redirect again, and the frame would stay blank.
+ */
+export function loopbackHostRedirect(
+  location: string,
+  port: number,
+  sentHost: string,
+  requestUrl: string,
+): string | null {
+  if (location.startsWith('//')) return null;
+  if (location.startsWith('/') || !/^[a-z][a-z0-9+.-]*:/i.test(location)) return null;
+  let url: URL;
+  try {
+    url = new URL(location);
+  } catch {
+    return null;
+  }
+  // Node's hostname for an IPv6 URL is "[::1]" here and "::1" on other versions.
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  if (url.protocol !== 'http:' || !loopback || Number(url.port || 80) !== port) return null;
+  const asked = requestUrl.startsWith('/') ? requestUrl : `/${requestUrl}`;
+  if (`${url.pathname}${url.search}` !== asked) return null;
+  const sentName = sentHost
+    .replace(/:\d+$/, '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (sentName === hostname) return null;
+  return `${hostname === '::1' ? '[::1]' : hostname}:${port}`;
 }
 
 /** The app's own CSP minus any frame-ancestors, plus ours: only this app may frame the preview. */
@@ -141,64 +182,111 @@ export function proxyPreviewHost(
     res.end(PICKER_JS);
     return;
   }
-  const headers = requestHeaders(req.headers, hostHeader, port);
   // A page load: ask for it uncompressed, so the picker can be added to the HTML as it streams.
   const pageLoad = req.method === 'GET' && /text\/html/i.test(String(req.headers.accept ?? ''));
-  if (pageLoad) headers['accept-encoding'] = 'identity';
-  const upstream = http.request(
-    {
-      host: '127.0.0.1',
-      port,
-      method: req.method,
-      path: req.url,
-      headers,
-      timeout: TIMEOUT_MS,
-    },
-    (appRes) => {
-      const headers: http.OutgoingHttpHeaders = {};
-      for (const [name, value] of Object.entries(appRes.headers)) {
-        const key = name.toLowerCase();
-        if (key === 'x-frame-options' || key === 'content-security-policy' || value === undefined)
-          continue;
-        headers[key] = value;
+  const requestUrl = req.url ?? '/';
+  let current: http.ClientRequest | null = null;
+  let piped = false;
+  res.on('close', () => current?.destroy());
+
+  const openUpstream = (upstreamHost: string, hopsLeft: number): void => {
+    const headers = requestHeaders(req.headers, hostHeader, port);
+    headers.host = upstreamHost;
+    if (upstreamHost !== `localhost:${port}`) {
+      // The app asked to be called by another name of this machine. Origin and Referer stay with it.
+      const from = `http://localhost:${port}`;
+      const to = `http://${upstreamHost}`;
+      for (const key of ['origin', 'referer'] as const) {
+        const value = headers[key];
+        if (typeof value === 'string' && value.startsWith(from)) {
+          headers[key] = to + value.slice(from.length);
+        }
       }
-      const location = appRes.headers.location;
-      if (location) {
-        const rewritten = rewriteAppLocation(location, port);
-        if (!rewritten) {
+    }
+    if (pageLoad) headers['accept-encoding'] = 'identity';
+    let abandoned = false;
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method: req.method,
+        path: requestUrl,
+        headers,
+        timeout: TIMEOUT_MS,
+      },
+      (appRes) => {
+        const rawLocation = appRes.headers.location;
+        const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+        const redirecting = location !== undefined && REDIRECT_STATUS.has(appRes.statusCode ?? 0);
+        const nextHost =
+          redirecting && location && (req.method === 'GET' || req.method === 'HEAD')
+            ? loopbackHostRedirect(location, port, upstreamHost, requestUrl)
+            : null;
+        if (nextHost) {
+          // Drop this hop before opening the next, so a socket error here cannot answer the frame.
+          abandoned = true;
           appRes.resume();
-          fail(res, 403, 'The page redirected somewhere other than itself');
+          if (hopsLeft > 0) {
+            openUpstream(nextHost, hopsLeft - 1);
+            return;
+          }
+          fail(res, 502, 'The page keeps redirecting between names for this computer');
           return;
         }
-        headers.location = rewritten;
-      }
-      const html =
-        pageLoad &&
-        /^text\/html\b/i.test(String(appRes.headers['content-type'] ?? '')) &&
-        !appRes.headers['content-encoding'];
-      // The page's policy, with only this app as framer, and room for the picker's tag where a
-      // strict policy would block it (its own nonce, or ours added).
-      let csp = withFrameAncestors(
-        appRes.headers['content-security-policy'] as string | undefined,
-        parentOrigins(hostHeader),
-      );
-      let nonce: string | null = null;
-      if (html) ({ csp, nonce } = pickerCsp(csp, () => randomBytes(18).toString('base64url')));
-      headers['content-security-policy'] = csp;
-      if (html) delete headers['content-length'];
-      res.writeHead(appRes.statusCode ?? 502, appRes.statusMessage, headers);
-      if (html) streamWithPicker(appRes, res, pickerTag(nonce));
-      else appRes.pipe(res);
-      appRes.on('error', () => res.destroy());
-    },
-  );
-  upstream.on('timeout', () => {
-    upstream.destroy();
-    fail(res, 504, `Nothing answered on port ${port} in time`);
-  });
-  upstream.on('error', () => fail(res, 502, `Nothing is listening on port ${port}`));
-  res.on('close', () => upstream.destroy());
-  req.pipe(upstream);
+        const out: http.OutgoingHttpHeaders = {};
+        for (const [name, value] of Object.entries(appRes.headers)) {
+          const key = name.toLowerCase();
+          if (key === 'x-frame-options' || key === 'content-security-policy' || value === undefined)
+            continue;
+          out[key] = value;
+        }
+        if (location) {
+          const rewritten = rewriteAppLocation(location, port);
+          if (!rewritten) {
+            appRes.resume();
+            fail(res, 403, 'The page redirected somewhere other than itself');
+            return;
+          }
+          out.location = rewritten;
+        }
+        const html =
+          pageLoad &&
+          /^text\/html\b/i.test(String(appRes.headers['content-type'] ?? '')) &&
+          !appRes.headers['content-encoding'];
+        // The page's policy, with only this app as framer, and room for the picker's tag where a
+        // strict policy would block it (its own nonce, or ours added).
+        let csp = withFrameAncestors(
+          appRes.headers['content-security-policy'] as string | undefined,
+          parentOrigins(hostHeader),
+        );
+        let nonce: string | null = null;
+        if (html) ({ csp, nonce } = pickerCsp(csp, () => randomBytes(18).toString('base64url')));
+        out['content-security-policy'] = csp;
+        if (html) delete out['content-length'];
+        res.writeHead(appRes.statusCode ?? 502, appRes.statusMessage, out);
+        if (html) streamWithPicker(appRes, res, pickerTag(nonce));
+        else appRes.pipe(res);
+        appRes.on('error', () => res.destroy());
+      },
+    );
+    current = upstream;
+    upstream.on('timeout', () => {
+      if (abandoned) return;
+      upstream.destroy();
+      fail(res, 504, `Nothing answered on port ${port} in time`);
+    });
+    upstream.on('error', () => {
+      if (abandoned) return;
+      fail(res, 502, `Nothing is listening on port ${port}`);
+    });
+    // GET and HEAD carry no body, so a followed hop can be sent on its own. Anything else is piped
+    // once; a rename on those methods is still rewritten for the browser.
+    if (!piped) {
+      piped = true;
+      req.pipe(upstream);
+    } else upstream.end();
+  };
+  openUpstream(`localhost:${port}`, MAX_HOST_FOLLOWS);
 }
 
 let openSockets = 0;

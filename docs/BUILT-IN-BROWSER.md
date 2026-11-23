@@ -180,8 +180,10 @@ able to start agents. Therefore:
 - Own-origin mode (`p<port>.localhost`) is routed only by the loopback listener. The LAN and remote
   listeners call the handler directly, so they never see these host names. The port comes from the
   host name and is checked like the path mode (1024+, never this app's own, LAN or remote ports);
-  targets are always 127.0.0.1; a redirect that leaves the app is refused. A WebSocket upgrade must
-  come from the preview's own origin (or a non-browser client), so another website cannot ride the
+  targets are always 127.0.0.1; a redirect that leaves the app is refused. A redirect that only
+  renames this machine (localhost, 127.0.0.1 or ::1) and keeps the same path is followed inside
+  the proxy, with the Host the app asked for, so the frame receives the page (PM-1070). A WebSocket
+  upgrade must come from the preview's own origin (or a non-browser client), so another website cannot ride the
   proxy to a local dev server's socket, and it is handled before this app's own Vite HMR so that
   never claims a previewed app's socket.
 - Never weaken the Host allowlist, the LAN gate or the remote four-check gate (see CLAUDE.md).

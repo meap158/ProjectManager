@@ -6,7 +6,7 @@ import http, {
 import { randomBytes } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { parsePreviewPort } from './preview.js';
-import { rewriteAppLocation, withFrameAncestors } from './previewHost.js';
+import { loopbackHostRedirect, rewriteAppLocation, withFrameAncestors } from './previewHost.js';
 import { PICKER_JS, PICKER_PATH, injectPicker, pickerCsp, pickerTag } from './previewPicker.js';
 
 // Native remote Preview (PM-1110, docs/REMOTE-PREVIEW-SMOOTHNESS.md). A previewed app is served
@@ -377,36 +377,8 @@ const preferredHost = new Map<number, string>();
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const MAX_HOST_FOLLOWS = 2;
 
-/**
- * A redirect that only renames this machine (localhost, 127.0.0.1, ::1), keeping the same path:
- * the Host to retry with, or null. Anything else is left for the caller to rewrite or refuse.
- */
-export function renamedHost(
-  location: string,
-  port: number,
-  sentHost: string,
-  requestUrl: string,
-): string | null {
-  if (location.startsWith('//') || location.startsWith('/')) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(location)) return null;
-  let url: URL;
-  try {
-    url = new URL(location);
-  } catch {
-    return null;
-  }
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
-  if (url.protocol !== 'http:' || !loopback || Number(url.port || 80) !== port) return null;
-  const asked = requestUrl.startsWith('/') ? requestUrl : `/${requestUrl}`;
-  if (`${url.pathname}${url.search}` !== asked) return null;
-  const sent = sentHost
-    .replace(/:\d+$/, '')
-    .replace(/^\[|\]$/g, '')
-    .toLowerCase();
-  if (sent === hostname) return null;
-  return `${hostname === '::1' ? '[::1]' : hostname}:${port}`;
-}
+/** Same rule as the own-origin proxy (previewHost.ts): one definition of a rename-only redirect. */
+export const renamedHost = loopbackHostRedirect;
 
 function refuse(socket: Duplex, status: number, text: string) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);

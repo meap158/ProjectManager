@@ -5,6 +5,7 @@ import {
   handlePreviewUpgrade,
   previewHostPort,
   proxyPreviewHost,
+  loopbackHostRedirect,
   rewriteAppLocation,
   rewriteToApp,
   withFrameAncestors,
@@ -47,9 +48,30 @@ describe('header helpers', () => {
     expect(rewriteAppLocation('/login', 5188)).toBe('/login');
     expect(rewriteAppLocation('next', 5188)).toBe('next');
     expect(rewriteAppLocation('http://localhost:5188/a?b=1#c', 5188)).toBe('/a?b=1#c');
+    expect(rewriteAppLocation('http://[::1]:5188/a', 5188)).toBe('/a');
     expect(rewriteAppLocation('http://localhost:5189/', 5188)).toBeNull();
     expect(rewriteAppLocation('https://evil.example/', 5188)).toBeNull();
     expect(rewriteAppLocation('//evil.example/', 5188)).toBeNull();
+  });
+  it('recognises a same-path rename of this machine, which the proxy has to follow itself', () => {
+    expect(
+      loopbackHostRedirect('http://127.0.0.1:5188/a?b=1', 5188, 'localhost:5188', '/a?b=1'),
+    ).toBe('127.0.0.1:5188');
+    expect(loopbackHostRedirect('http://localhost:5188/a', 5188, '127.0.0.1:5188', '/a')).toBe(
+      'localhost:5188',
+    );
+    expect(loopbackHostRedirect('http://[::1]:5188/a', 5188, 'localhost:5188', '/a')).toBe(
+      '[::1]:5188',
+    );
+    expect(
+      loopbackHostRedirect('http://127.0.0.1:5188/a', 5188, '127.0.0.1:5188', '/a'),
+    ).toBeNull();
+    expect(
+      loopbackHostRedirect('http://127.0.0.1:5188/home', 5188, 'localhost:5188', '/'),
+    ).toBeNull();
+    expect(loopbackHostRedirect('http://127.0.0.1:5189/', 5188, 'localhost:5188', '/')).toBeNull();
+    expect(loopbackHostRedirect('https://evil.example/', 5188, 'localhost:5188', '/')).toBeNull();
+    expect(loopbackHostRedirect('/home', 5188, 'localhost:5188', '/home')).toBeNull();
   });
   it("keeps the app's CSP but only this app may frame it", () => {
     expect(withFrameAncestors(undefined, 'http://localhost:5180')).toBe(
@@ -90,6 +112,25 @@ describe('the proxy, against a stand-in dev server', () => {
           res.writeHead(302, { location: 'https://evil.example/' }).end();
         } else if (req.url === '/in') {
           res.writeHead(302, { location: `http://localhost:${appPort}/home` }).end();
+        } else if (req.url === '/canon' || req.url === '/canon-loop') {
+          // Same path, other loopback name: the case that blanked a preview frame.
+          const name = (req.headers.host ?? '').replace(/:\d+$/, '');
+          const next =
+            req.url === '/canon'
+              ? name === '127.0.0.1'
+                ? null
+                : '127.0.0.1'
+              : name === '127.0.0.1'
+                ? 'localhost'
+                : '127.0.0.1';
+          if (!next) {
+            res.writeHead(200, { 'content-type': 'text/html' });
+            res.end(`<p>${req.headers.host}</p>`);
+          } else {
+            res.writeHead(307, { location: `http://${next}:${appPort}${req.url}` }).end();
+          }
+        } else if (req.url === '/canon-away') {
+          res.writeHead(307, { location: `http://127.0.0.1:${appPort}/home` }).end();
         } else {
           res.writeHead(200, {
             'content-type': 'text/html',
@@ -211,6 +252,23 @@ describe('the proxy, against a stand-in dev server', () => {
     expect(inside.status).toBe(302);
     expect(inside.headers.location).toBe('/home');
     expect((await call('/out')).status).toBe(403);
+  });
+
+  it('follows a same-path loopback rename instead of handing the frame a redirect loop', async () => {
+    const res = await call('/canon', { headers: { accept: 'text/html' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.body).toContain(`127.0.0.1:${appPort}`);
+    expect(res.body).toContain('data-pm-picker');
+    // A different path is still the browser's to follow, so the address can change.
+    const away = await call('/canon-away');
+    expect(away.status).toBe(307);
+    expect(away.headers.location).toBe('/home');
+    // Two names that keep sending the browser to each other stop here, still on the proxy.
+    const loop = await call('/canon-loop');
+    expect(loop.status).toBe(502);
+    expect(loop.headers.location).toBeUndefined();
+    expect(loop.body).toMatch(/redirecting between names/);
   });
 
   it("refuses this app's own ports and reports a port with nothing on it", async () => {
