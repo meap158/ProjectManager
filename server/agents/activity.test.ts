@@ -210,6 +210,29 @@ ${ESC}[0mThinking…`),
     ).toBe('running');
   });
 
+  it('a leftover usage-limit goal footer is not a question once the session has moved on', () => {
+    // Real screen: the goal footer stays drawn, a turn finished and a background terminal runs.
+    const screen = [
+      '  Worked for 13s • 4:26 AM',
+      '',
+      '  1 background terminal running · /ps to',
+      '',
+      '› Ask Codex to do anything',
+      '',
+      '  GPT-6.2-Astra low · S:\\Vibe Coding\\Stepframe · Astra',
+      '   Goal hit usage limits (/goal resume)',
+    ].join('\n');
+    expect(tailState(screen)).toBe('running');
+    // Same screen with nothing running: idle, not "needs you".
+    expect(tailState(screen.replace('1 background terminal running · /ps to', ''))).toBe('idle');
+    // A fresh limit message after the finished turn is a real stop again.
+    expect(
+      tailState(
+        '  Worked for 13s • 4:26 AM\n■ You’ve hit your usage limit.\n› Ask Codex to do anything\n Goal hit usage limits (/goal resume)',
+      ),
+    ).toBe('input');
+  });
+
   it('plain numbered lists in an answer are not a choice', () => {
     expect(tailState('Steps:\n1. Install\n2. Run tests\n❯ ')).toBe('idle');
   });

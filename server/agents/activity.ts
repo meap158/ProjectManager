@@ -66,8 +66,16 @@ const CHOICE_PATTERNS = [
   /enter\s*open\b/i,
   /agent\s*command\s*center/i,
   /permanently\s*delete\s*(?:task|“|")/i,
-  /goal\s+(?:hit\s+usage\s+lim\S*|paused)[^\n]*\/goal\s+resume/i,
 ];
+
+/**
+ * Codex's footer for a goal stopped by the usage limit. It stays drawn for as long as the goal is
+ * paused, so it is stale as soon as the session shows newer activity (a finished turn, a running
+ * background job): then nothing is being asked (see tailState).
+ */
+const GOAL_FOOTER = /goal\s+(?:hit\s+usage\s+lim\S*|paused)[^\n]*\/goal\s+resume/i;
+const LIMIT_BANNER = /you[’']ve\s+hit\s+your\s+usage\s+limit/gi;
+const TURN_SUMMARY = /worked\s+for\s+(?:\d+\s*[hms]\s*)+•/gi;
 /** Choices count only near the end of the tail (the current screen, not scrollback). */
 const CHOICE_TAIL_CHARS = 900;
 
@@ -111,6 +119,22 @@ function promptOffsets(text: string): number[] {
 }
 
 /**
+ * The goal footer is a leftover when the tail shows a finished turn or a background job after the
+ * newest usage-limit message (or with none): the session moved on, and the footer only says the
+ * goal is still paused. A fresh limit message after that activity makes it a real stop again.
+ */
+function staleGoalFooter(text: string): boolean {
+  const end = text.slice(-CHOICE_TAIL_CHARS * 2);
+  const lastOf = (re: RegExp) => Math.max(-1, ...[...end.matchAll(re)].map((m) => m.index!));
+  const banner = lastOf(LIMIT_BANNER);
+  const activity = Math.max(
+    lastOf(TURN_SUMMARY),
+    ...BACKGROUND_PATTERNS.map((p) => lastOf(new RegExp(p.source, 'gi'))),
+  );
+  return activity > banner;
+}
+
+/**
  * What the CLI is doing according to its log tail, or null when the tail says nothing (shells,
  * custom commands, unknown CLIs, no recent prompt): callers then fall back to output recency.
  */
@@ -131,7 +155,9 @@ export function tailState(logTail: string): TailState | null {
     }
   }
   const end = text.slice(Math.max(0, text.length - CHOICE_TAIL_CHARS, conversationPrompt));
-  if (CHOICE_PATTERNS.some((p) => p.test(end)) && !BUSY_PATTERNS.some((p) => p.test(end))) {
+  const choice =
+    CHOICE_PATTERNS.some((p) => p.test(end)) || (GOAL_FOOTER.test(end) && !staleGoalFooter(text));
+  if (choice && !BUSY_PATTERNS.some((p) => p.test(end))) {
     return 'input';
   }
   const prompts = promptOffsets(text);
