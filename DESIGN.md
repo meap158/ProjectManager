@@ -2,6 +2,10 @@
 
 Overview names the totals affected by scan limits. Files can continue its own scan independently.
 
+The Files gallery groups folder totals and changed items in one wrapping row. On wide panes
+the search shares a row with file types. On phones, filters stay in a sheet with 44px targets
+and four file types per row.
+
 Grok account settings show a dismissible status above the account list when a CLI sign-in
 refreshes the matching saved login.
 
