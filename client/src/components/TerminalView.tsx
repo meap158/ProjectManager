@@ -214,6 +214,11 @@ export function TerminalView({
   }, []);
   const offsetRef = useRef(0);
   const historyRef = useRef(historyBytes);
+  // The latest prop, so an effect re-run (a session stopping after hours) replays at most the
+  // tail, never the whole log: the first-mount value would be stale by then (PM-1085).
+  useEffect(() => {
+    historyRef.current = historyBytes;
+  }, [historyBytes]);
   // > 0 while xterm parses replayed history; anything it emits meanwhile is an automatic reply.
   const replaying = useRef(0);
   // Keep the latest callbacks without re-creating the terminal.
@@ -291,6 +296,9 @@ export function TerminalView({
     offsetRef.current = initialOffset;
     replaying.current = 0;
     const restoreBytes = totalHistory;
+    // Bytes through which a write counts as replaying recorded history: replay classification
+    // follows the drain point, while historyRef follows the growing log (PM-1085).
+    let replayThrough = totalHistory;
     let restoring = restoreBytes > initialOffset;
     const scrollDuration = term.options.smoothScrollDuration;
     let revealFrame: number | null = null;
@@ -309,6 +317,9 @@ export function TerminalView({
     // xterm throws if written to or resized after dispose.
     let cancelled = false;
     let opened = false;
+    // Which loop owns the terminal's byte stream (PM-1085): a poll or stream started later
+    // supersedes an earlier one, whose in-flight response is dropped instead of written.
+    let generation = 0;
     const markConnection = (next: 'ready' | 'empty' | 'reconnecting') => {
       if (next === 'ready') setCliShown(true);
       setConnection(next);
@@ -339,7 +350,7 @@ export function TerminalView({
       const drainedThrough = offsetRef.current;
       term.write('', () => {
         if (cancelled) return;
-        if (restoring) historyRef.current = drainedThrough;
+        if (restoring) replayThrough = drainedThrough;
         if (restoring) reveal();
         else markConnection(receivedOutput ? 'ready' : 'empty');
       });
@@ -708,14 +719,33 @@ export function TerminalView({
       controller.polling = false;
     };
 
+    // Drops the first `bytes` bytes of a UTF-8 string, landing on the next code point.
+    const dropBytes = (text: string, bytes: number): string => {
+      const encoded = new TextEncoder().encode(text);
+      return new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoded.subarray(bytes));
+    };
+    // Where a chunk without a recorded start must have begun (older servers, fixtures).
+    const nextOffsetOf = (data: string, nextOffset: number): number =>
+      nextOffset - new TextEncoder().encode(data).length;
+
     const write = (
       data: string,
+      chunkStart: number,
       nextOffset: number,
       terminalSize?: AgentOutput['terminalSize'],
     ) => {
       if (cancelled) return;
-      // Ignore anything older than what we've shown (e.g. a reconnect racing a poll).
+      // Ignore anything fully covered by what we've shown (e.g. a reconnect racing a poll).
       if (nextOffset <= offsetRef.current) return;
+      // A gap means a stream skipped bytes we never showed; writing the chunk anyway would land
+      // mid-escape-sequence and garble the screen. Refetch from what we have instead (PM-1085).
+      if (chunkStart > offsetRef.current) {
+        retry();
+        return;
+      }
+      // Overlap: two loops raced and this chunk begins before our offset. Keep only the part
+      // we have not shown, so a late poll response can never duplicate output.
+      if (chunkStart < offsetRef.current) data = dropBytes(data, offsetRef.current - chunkStart);
       const start = offsetRef.current;
       if (data) receivedOutput = true;
       if (stopped && start === initialOffset && terminalSize)
@@ -742,7 +772,7 @@ export function TerminalView({
         }
       }
 
-      if (start < historyRef.current) {
+      if (start < replayThrough) {
         replaying.current++;
         term.write(cleanData, () => {
           if (cancelled) return;
@@ -766,48 +796,66 @@ export function TerminalView({
       }
     };
 
-    function connect() {
-      if (cancelled || controller.polling) return;
+    function connect(gen: number) {
+      if (cancelled || gen !== generation || controller.polling) return;
       controller.polling = true;
       // Reconnect manually from our own offset: EventSource's built-in retry would replay the
-      // original URL and duplicate output.
+      // original URL and duplicate output. One stream at a time: an older loop's source must
+      // not keep writing after a newer one took over (PM-1085).
+      controller.source?.close();
       const source = new EventSource(callbacks.current.streamUrl!(offsetRef.current));
       controller.source = source;
       source.addEventListener('output', (event) => {
+        if (cancelled || gen !== generation || controller.source !== source) return;
         serverResponded = true;
-        const { data, nextOffset, terminalSize } = JSON.parse(
+        const { data, offset, nextOffset, terminalSize } = JSON.parse(
           (event as MessageEvent<string>).data,
         ) as {
           data: string;
+          offset?: number;
           nextOffset: number;
           terminalSize?: AgentOutput['terminalSize'];
         };
-        write(data, nextOffset, terminalSize);
+        write(data, offset ?? nextOffsetOf(data, nextOffset), nextOffset, terminalSize);
       });
       source.addEventListener('state', () => {
+        if (cancelled || gen !== generation || controller.source !== source) return;
         serverResponded = true;
         revealDrained();
       });
       source.onerror = () => {
-        if (cancelled || callbacks.current.paused || controller.source !== source) return;
+        if (
+          cancelled ||
+          gen !== generation ||
+          callbacks.current.paused ||
+          controller.source !== source
+        )
+          return;
         source.close();
         if (controller.source === source) controller.source = null;
         stopLoop();
         markConnection('reconnecting');
-        controller.timer = setTimeout(poll, 1000);
+        controller.timer = setTimeout(() => void poll(gen), 1000);
       };
     }
 
     // Loop step. Only start() checks `polling` (one loop at a time); the loop's own scheduled
-    // continuation must not, or polling stops after the first fetch.
-    async function poll() {
-      if (cancelled) return;
+    // continuation must not, or polling stops after the first fetch. Every await rechecks the
+    // generation: a superseded loop's late response is dropped, never written (PM-1085).
+    async function poll(gen: number) {
+      if (cancelled || gen !== generation) return;
       controller.polling = true;
       try {
         const out = await callbacks.current.fetchOutput(offsetRef.current);
-        if (cancelled) return;
+        if (cancelled || gen !== generation) return;
         serverResponded = true;
-        if (out.data) write(out.data, out.nextOffset, out.terminalSize);
+        if (out.data)
+          write(
+            out.data,
+            out.offset ?? nextOffsetOf(out.data, out.nextOffset),
+            out.nextOffset,
+            out.terminalSize,
+          );
         else revealDrained();
         if (callbacks.current.paused) {
           stopLoop();
@@ -820,15 +868,16 @@ export function TerminalView({
         }
         controller.timer = setTimeout(
           () => {
+            if (cancelled || gen !== generation) return;
             if (streaming) {
               stopLoop();
               start();
-            } else void poll();
+            } else void poll(gen);
           },
           out.running ? pollMs : 250,
         );
       } catch {
-        if (cancelled || callbacks.current.paused) return;
+        if (cancelled || gen !== generation || callbacks.current.paused) return;
         markConnection('reconnecting');
         // Preserve any parsed output instead of leaving a permanently hidden terminal.
         if (restoring)
@@ -841,7 +890,7 @@ export function TerminalView({
             }
           });
         // Transient fetch failure: keep the old output, try again.
-        controller.timer = setTimeout(poll, pollMs);
+        controller.timer = setTimeout(() => void poll(gen), pollMs);
       }
     }
 
@@ -851,16 +900,20 @@ export function TerminalView({
       recoveryTimer = setTimeout(() => {
         if (restoring || !serverResponded) retry();
       }, 4000);
-      if (streaming) connect();
-      else poll();
+      const gen = ++generation;
+      if (streaming) connect(gen);
+      else void poll(gen);
     };
     const retry = () => {
       if (cancelled || !opened || callbacks.current.paused) return;
+      // Supersede whatever loop is in flight: its late response is dropped rather than
+      // written next to the new loop's bytes (PM-1085).
+      generation++;
       clearTimeout(controller.timer);
       controller.source?.close();
       controller.source = null;
       stopLoop();
-      void poll();
+      void poll(generation);
     };
     live.current = { term, refit, start, retry };
 

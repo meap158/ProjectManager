@@ -694,6 +694,7 @@ export function registerAgentRoutes(app: Hono, db: Db, supervisor: AgentSupervis
               event: 'output',
               data: JSON.stringify({
                 data: out.data,
+                offset: out.offset,
                 nextOffset: offset,
                 terminalSize: out.terminalSize,
               }),

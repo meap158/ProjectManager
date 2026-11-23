@@ -141,6 +141,7 @@ describe('TerminalView', () => {
     try {
       const fetchOutput = vi.fn(async (): Promise<AgentOutput> => ({
         data: '',
+        offset: 0,
         nextOffset: 0,
         logBytes: 0,
         running: false,
@@ -230,6 +231,7 @@ describe('TerminalView', () => {
   it('recovers streaming failures with a successful output fetch', async () => {
     const fetchOutput = vi.fn(async (): Promise<AgentOutput> => ({
       data: 'recovered',
+      offset: 0,
       nextOffset: 9,
       logBytes: 9,
       running: false,
@@ -248,6 +250,7 @@ describe('TerminalView', () => {
     // Poll again to receive the drain after the recovered bytes.
     fetchOutput.mockResolvedValue({
       data: '',
+      offset: 9,
       nextOffset: 9,
       logBytes: 9,
       running: false,
@@ -440,6 +443,7 @@ describe('TerminalView', () => {
     const fragment = `m${'x'.repeat(1500)}`;
     FakeEventSource.last!.emit('output', {
       data: `${fragment}\x1b[Hrepainted`,
+      offset: 600000 - MAX_INITIAL_HISTORY_BYTES,
       nextOffset: 80000,
     });
     term.pendingWrites.shift()!();
@@ -454,6 +458,7 @@ describe('TerminalView', () => {
     const term = terms.at(-1)!;
     FakeEventSource.last!.emit('output', {
       data: 'partial line\nrestored rows',
+      offset: 600000 - MAX_INITIAL_HISTORY_BYTES,
       nextOffset: 80000,
     });
     term.pendingWrites.shift()!();
@@ -476,7 +481,11 @@ describe('TerminalView', () => {
     term.geometryHandler!('pm-size;180;42');
     expect([term.cols, term.rows]).toEqual([180, 42]);
     // Finishing the replay reveals the terminal and refits to the viewer.
-    FakeEventSource.last!.emit('output', { data: 'prompt', nextOffset: 600000 });
+    FakeEventSource.last!.emit('output', {
+      data: 'prompt',
+      offset: 600000 - MAX_INITIAL_HISTORY_BYTES,
+      nextOffset: 600000,
+    });
     term.pendingWrites.shift()!();
     await waitFor(() =>
       expect(screen.getByRole('log', { hidden: true }).style.visibility).toBe(''),
@@ -576,12 +585,20 @@ describe('TerminalView', () => {
       .fn<(after: number) => Promise<AgentOutput>>()
       .mockResolvedValueOnce({
         data: 'done\n',
+        offset: 0,
         nextOffset: 5,
         running: false,
         exitCode: 0,
         logBytes: 5,
       })
-      .mockResolvedValue({ data: '', nextOffset: 5, running: false, exitCode: 0, logBytes: 5 });
+      .mockResolvedValue({
+        data: '',
+        offset: 5,
+        nextOffset: 5,
+        running: false,
+        exitCode: 0,
+        logBytes: 5,
+      });
     render(<TerminalView fetchOutput={fetchOutput} />);
     await waitFor(() => expect(terms.at(-1)?.written).toBe('done\n'));
     expect(terms.at(-1)!.options.disableStdin).toBe(true);
@@ -680,6 +697,7 @@ it('sends mobile shortcut sequences and expands extra desktop keys', () => {
     <TerminalView
       fetchOutput={async () => ({
         data: '',
+        offset: 0,
         nextOffset: 0,
         running: false,
         exitCode: 0,
@@ -739,6 +757,7 @@ it('keeps downward touch movement continuous when xterm rounds its viewport', as
     <TerminalView
       fetchOutput={async () => ({
         data: '',
+        offset: 0,
         nextOffset: 0,
         running: false,
         exitCode: 0,
@@ -784,6 +803,7 @@ it('automatically scrolls to the bottom when user types in an interactive termin
     <TerminalView
       fetchOutput={async () => ({
         data: '',
+        offset: 0,
         nextOffset: 0,
         running: true,
         exitCode: null,
@@ -814,6 +834,7 @@ it('tails large history logs exceeding MAX_INITIAL_HISTORY_BYTES and strips brok
   act(() => {
     FakeEventSource.last?.emit('output', {
       data: 'broken-leading-fragment\nclean line 1\nclean line 2\n',
+      offset: expectedOffset,
       nextOffset: largeHistory,
     });
   });
@@ -821,4 +842,96 @@ it('tails large history logs exceeding MAX_INITIAL_HISTORY_BYTES and strips brok
   const term = terms.at(-1)!;
   expect(term.written).toContain('clean line 1\nclean line 2\n');
   expect(term.written).not.toContain('broken-leading-fragment\n');
+});
+
+it('never duplicates output when a late poll overlaps the stream (PM-1085)', async () => {
+  const fetchOutput = vi.fn(async (): Promise<AgentOutput> => ({
+    data: 'hello world', // Covers [0, 11); the stream already showed [0, 5).
+    offset: 0,
+    nextOffset: 11,
+    running: true,
+    exitCode: null,
+    logBytes: 11,
+  }));
+  render(<TerminalView fetchOutput={fetchOutput} streamUrl={() => '/stream'} />);
+  await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+  FakeEventSource.last!.emit('output', { data: 'hello', offset: 0, nextOffset: 5 });
+  terms.at(-1)!.pendingWrites.shift()!();
+  // The stream drops and a poll answers with a chunk that begins before our offset: only the
+  // unseen tail may be written, never the covered head again.
+  FakeEventSource.last!.onerror!();
+  fireEvent.click(await screen.findByText('Retry'));
+  await waitFor(() => expect(fetchOutput).toHaveBeenCalled());
+  terms.at(-1)!.pendingWrites.shift()!();
+  expect(terms.at(-1)!.written).toBe('hello world');
+});
+
+it('drops a chunk the stream already covered byte for byte', async () => {
+  const fetchOutput = vi.fn(async (): Promise<AgentOutput> => ({
+    data: 'hello', // Fully covered [0, 5): nothing new.
+    offset: 0,
+    nextOffset: 5,
+    running: true,
+    exitCode: null,
+    logBytes: 5,
+  }));
+  render(<TerminalView fetchOutput={fetchOutput} streamUrl={() => '/stream'} />);
+  await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+  FakeEventSource.last!.emit('output', { data: 'hello', offset: 0, nextOffset: 5 });
+  terms.at(-1)!.pendingWrites.shift()!();
+  FakeEventSource.last!.onerror!();
+  fireEvent.click(await screen.findByText('Retry'));
+  await waitFor(() => expect(fetchOutput).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 50));
+  expect(terms.at(-1)!.written).toBe('hello');
+});
+
+it('refetches from its own offset when a chunk would leave a gap (PM-1085)', async () => {
+  const fetchOutput = vi.fn(async (): Promise<AgentOutput> => ({
+    data: 'there', // Covers [5, 10): the gap and what the skipped chunk would have shown.
+    offset: 5,
+    nextOffset: 10,
+    running: true,
+    exitCode: null,
+    logBytes: 10,
+  }));
+  render(<TerminalView fetchOutput={fetchOutput} streamUrl={() => '/stream'} />);
+  await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+  FakeEventSource.last!.emit('output', { data: 'hello', offset: 0, nextOffset: 5 });
+  terms.at(-1)!.pendingWrites.shift()!();
+  // This event starts ahead of our offset: bytes [5, 8) were skipped and pasting it would land
+  // mid-escape-sequence. The view must go back to the server from what it has instead.
+  FakeEventSource.last!.emit('output', { data: 'aHEAD', offset: 8, nextOffset: 13 });
+  await waitFor(() => expect(fetchOutput).toHaveBeenCalledWith(5));
+  terms.at(-1)!.pendingWrites.shift()!();
+  expect(terms.at(-1)!.written).toBe('hellothere');
+  expect(terms.at(-1)!.written).not.toContain('aHEAD');
+});
+
+it('replays only the tail when a pane that watched a session grow stops (PM-1085)', async () => {
+  const streamUrl = vi.fn((after: number) => `/s?after=${after}`);
+  const { rerender } = render(
+    <TerminalView
+      fetchOutput={noFetch}
+      streamUrl={streamUrl}
+      historyBytes={0}
+      onInput={() => {}}
+    />,
+  );
+  await waitFor(() => expect(streamUrl).toHaveBeenCalledWith(0));
+  // Hours later the session stops with a 1 MB log. The fresh byte count must be used; the
+  // first-mount value (0) replayed the whole log from byte 0 and froze the pane for minutes.
+  const largeHistory = 1024 * 1024;
+  rerender(
+    <TerminalView
+      fetchOutput={noFetch}
+      streamUrl={streamUrl}
+      historyBytes={largeHistory}
+      stopped
+      onInput={() => {}}
+    />,
+  );
+  await waitFor(() =>
+    expect(streamUrl).toHaveBeenLastCalledWith(largeHistory - MAX_INITIAL_HISTORY_BYTES),
+  );
 });

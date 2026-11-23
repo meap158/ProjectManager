@@ -655,6 +655,11 @@ export interface RunChanges {
 export interface AgentOutput {
   terminalSize?: { cols: number; rows: number };
   data: string;
+  /**
+   * Byte offset `data` starts at: one chunk covers [offset, nextOffset). Always present in
+   * server responses; older shapes without it start where the reader left off (PM-1085).
+   */
+  offset?: number;
   nextOffset: number;
   running: boolean;
   exitCode: number | null;

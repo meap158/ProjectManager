@@ -118,7 +118,7 @@ export class OutputLog {
   }
 
   /** Read up to MAX_READ_BYTES starting at byte offset `after`. */
-  read(after: number): { data: string; nextOffset: number } {
+  read(after: number): { data: string; offset: number; nextOffset: number } {
     if (!Number.isFinite(after) || after < 0) after = 0;
     if (after < this.baseOffset) return this.readFile(after);
     // Serve from memory; slice chunks by bytes so multibyte chars never split.
@@ -141,11 +141,11 @@ export class OutputLog {
     const data = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.concat(parts), {
       stream: true,
     });
-    return { data, nextOffset: after + Buffer.byteLength(data) };
+    return { data, offset: after, nextOffset: after + Buffer.byteLength(data) };
   }
 
   /** Positioned read straight from the file for ranges that fell out of memory. */
-  private readFile(after: number): { data: string; nextOffset: number } {
+  private readFile(after: number): { data: string; offset: number; nextOffset: number } {
     try {
       const base = logBase(this.file);
       const fd = openSync(this.file, 'r');
@@ -154,17 +154,17 @@ export class OutputLog {
         // Offsets are logical; anything older than the compacted head resumes at the head.
         const start = Math.min(Math.max(after, base), base + size);
         const len = Math.min(MAX_READ_BYTES, base + size - start);
-        if (len <= 0) return { data: '', nextOffset: start };
+        if (len <= 0) return { data: '', offset: start, nextOffset: start };
         const buf = Buffer.allocUnsafe(len);
         const bytesRead = readSync(fd, buf, 0, len, start - base);
         const slice = bytesRead < len ? buf.subarray(0, bytesRead) : buf;
         const data = new TextDecoder('utf-8', { ignoreBOM: true }).decode(slice, { stream: true });
-        return { data, nextOffset: start + Buffer.byteLength(data) };
+        return { data, offset: start, nextOffset: start + Buffer.byteLength(data) };
       } finally {
         closeSync(fd);
       }
     } catch {
-      return { data: '', nextOffset: after };
+      return { data: '', offset: after, nextOffset: after };
     }
   }
 }

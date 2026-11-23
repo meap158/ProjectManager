@@ -30,7 +30,7 @@ it('coalesces thousands of persisted events and replays exact disk bytes after d
     expect(messages).toEqual([{ ev: 'data', key: 'session', offset, data: '' }]);
     log.ingest(offset, '');
     expect(notifications).toBe(1);
-    expect(log.read(0)).toEqual({ data: text, nextOffset: offset });
+    expect(log.read(0)).toEqual({ data: text, offset: 0, nextOffset: offset });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

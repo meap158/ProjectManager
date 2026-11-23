@@ -1621,6 +1621,7 @@ export class AgentSupervisor {
         if (snapshot) {
           output.data = snapshot;
           // Snapshot represents the whole archive, not a new log with different byte offsets.
+          output.offset = 0;
           output.nextOffset = output.logBytes;
         } else {
           output.terminalSize = inferTerminalGeometry(log);
@@ -2793,14 +2794,14 @@ export class AgentSupervisor {
     const log = cached?.file === file ? cached : undefined;
     const safeAfter = Number.isFinite(after) && after >= 0 ? Math.floor(after) : 0;
     if (log) {
-      const { data, nextOffset } = log.read(safeAfter);
-      return { data, nextOffset, running, exitCode, logBytes: log.totalBytes };
+      const { data, offset, nextOffset } = log.read(safeAfter);
+      return { data, offset, nextOffset, running, exitCode, logBytes: log.totalBytes };
     }
     // No live log (server restarted since): serve the persisted file directly.
     const tmp = new OutputLog(file);
-    const { data, nextOffset } = tmp.read(safeAfter);
+    const { data, offset, nextOffset } = tmp.read(safeAfter);
     const logBytes = Math.max(nextOffset, logicalSize(file));
-    return { data, nextOffset, running, exitCode, logBytes };
+    return { data, offset, nextOffset, running, exitCode, logBytes };
   }
 
   private flushInputQueue(sessionId: number, proc: AgentProc): void {
