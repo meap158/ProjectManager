@@ -183,6 +183,10 @@ anything.
 
 ## Gotchas
 
+- PM-1110: the scanner's file list (`server/analysis/fileList.ts`, `scc.ts`) skips linked git worktrees
+  inside a project and untracked files in dot folders, except `DOT_DIRS_WITH_SOURCE`. Tracked files
+  always count. Without it a project with `.worktrees` counted every checkout and hit the 50k cap.
+
 - PM-1108: project code scans use scc for content counts when available. The built-in
   scanner still collects file sizes and fills missing line counts for the largest files.
 
