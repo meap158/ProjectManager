@@ -920,10 +920,11 @@ export function ProjectFiles({
               })
             }
           />
-        ) : openDir !== null ? (
+        ) : (
+          // Nothing chosen yet: the whole project, so the tab opens on something useful.
           <FolderView
             projectId={projectId}
-            dir={openDir}
+            dir={openDir ?? ''}
             onOpenFile={(path) =>
               // From a folder's contents: the folder stays in the address, so Back returns to it.
               setParams((p) => ({ ...Object.fromEntries(p), tab: 'files', file: path }))
@@ -940,8 +941,6 @@ export function ProjectFiles({
               })
             }
           />
-        ) : (
-          <p className="faint files-empty">Choose a file or a folder to preview it.</p>
         )}
       </section>
     </div>

@@ -547,7 +547,7 @@ describe('context menu', () => {
     fireEvent.contextMenu(rowOf(tree, 'README.md'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy relative path' }));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('README.md'));
-    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(await screen.findByText('Copied to the clipboard')).toBeTruthy();
   });
 
   it('renames in place only on Enter, and the tree follows', async () => {
