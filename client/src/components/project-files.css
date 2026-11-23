@@ -268,6 +268,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  /* One height for a file's header and a folder's (which holds the taller Grid/List switch), so the
+     path does not move when you go from one to the other. */
+  min-height: 40px;
   margin-bottom: 10px;
 }
 .files-crumbs {
