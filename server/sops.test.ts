@@ -30,7 +30,7 @@ describe('SOP checks (PM-316)', () => {
     const root = project(
       {
         'AGENTS.md':
-          '# Rules\n- **Writing style:** see blader/humanizer.\n- **Process cleanup:** only our own PIDs.\n',
+          '# Rules\n- **Writing style:** see blader/humanizer.\n- **Process cleanup:** only our own PIDs.\n- **Board tools check:** confirm the tools.\n',
         'CLAUDE.md': '@AGENTS.md\n',
         'AGENT_HANDOVER.md': 'state',
         '.gitignore': 'AGENT_HANDOVER.md\n.env\n',

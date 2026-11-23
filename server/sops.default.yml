@@ -77,6 +77,21 @@ sops:
         pattern: process cleanup
         fail: The agent instructions have no process-cleanup rule
 
+  - id: board-status
+    title: Board tools check
+    short: Board
+    summary: A session confirms its ProjectManager board tools are connected before it starts work, and says so when they are not.
+    why: A session that started while ProjectManager was down or restarting can end up without its card tools, and then works with no card and no notes. Saying so at the start lets the owner reconnect (or tell it to go on) instead of finding out at the end.
+    how: The project's agent instructions carry the board tools check.
+    fix: 'Add a "Board tools check" step to AGENTS.md: at the start of a session, confirm the projectmanager tools (get_card, update_status, add_note, create_card) are listed. If they are missing or answer "not running", say so in the first reply, ask the owner to start ProjectManager and reconnect with /mcp (the tools appear by themselves once it is up), and do not carry on silently without a card.'
+    pass: The check is in the agent instructions
+    checks:
+      - file_exists: [AGENTS.md, CLAUDE.md]
+        fail: No agent instructions to carry the check
+      - file_contains: [AGENTS.md, CLAUDE.md]
+        pattern: board tools check
+        fail: The agent instructions have no board tools check
+
   - id: handover
     title: Agent handover
     short: Handover

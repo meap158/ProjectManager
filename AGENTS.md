@@ -8,6 +8,7 @@ anything.
 
 ## Before you change anything
 
+0. **Board tools check:** confirm the `projectmanager` tools (`get_card`, `update_status`, `add_note`, `create_card`) are listed in your session. If they are missing or answer "not running", ProjectManager was down or restarting when the session started. Say so in your first reply, ask the owner to start it (`npm run launch`) and reconnect with `/mcp` (the bridge tells the client when the tools are available, so no restart is needed), and do not carry on silently with no card. `scripts/board-mcp.mjs` answers the handshake itself so a down server never fails the connection.
 1. Read `AGENT_HANDOVER.md` (current state, open tasks, gotchas), plus `DESIGN.md` for any UI work.
 2. If the change touches a researched decision, look at `/Research` and `/References`. They're
    gitignored and local only. `Research/feature-requests.md` is the owner's product brief.
