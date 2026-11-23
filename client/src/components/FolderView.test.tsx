@@ -261,7 +261,7 @@ describe('FolderView', () => {
     const grid = await screen.findByRole('list');
     // logo.png and notes.md changed after the 22nd; hero.jpg and run.sh did not.
     expect(within(grid).getAllByText('Changed')).toHaveLength(2);
-    expect(screen.getByText(/new or changed since you last looked/)).toBeTruthy();
+    expect(screen.getByText('new or changed')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mark all seen' }));
     await waitFor(() => expect(within(grid).queryAllByText('Changed')).toHaveLength(0));
   });

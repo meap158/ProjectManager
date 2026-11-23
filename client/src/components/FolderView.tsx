@@ -395,226 +395,231 @@ export function FolderView({
 
   return (
     <div className="fv" aria-busy={loading} ref={stuckTop}>
-      <div className="files-view-head fv-head">
-        <button type="button" className="btn btn-sm files-back" onClick={onClose}>
-          ← Files
-        </button>
-        <nav className="files-crumbs truncate" aria-label="Folder path">
-          <button type="button" className="fv-crumb" onClick={() => onOpenDir('')}>
-            Project
+      {/* Wide screens: the header and the filters stay in view while the results scroll. */}
+      <div className="fv-sticky">
+        <div className="files-view-head fv-head">
+          <button type="button" className="btn btn-sm files-back" onClick={onClose}>
+            ← Files
           </button>
-          {crumbs.map((part, i) => {
-            const path = crumbs.slice(0, i + 1).join('/');
-            return (
-              <span key={path}>
-                <span className="faint"> / </span>
-                {i === crumbs.length - 1 ? (
-                  <b>{part}</b>
-                ) : (
-                  <button type="button" className="fv-crumb" onClick={() => onOpenDir(path)}>
-                    {part}
-                  </button>
-                )}
-              </span>
-            );
-          })}
-        </nav>
-        <button
-          type="button"
-          className="btn btn-sm fv-filters-button"
-          aria-expanded={sheet}
-          onClick={() => setSheet((v) => !v)}
-        >
-          Filters{active ? ` (${active})` : ''}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm fv-refresh"
-          title="Read this folder again"
-          onClick={() => {
-            forceRefresh.current = true;
-            setLoading(true);
-            setReload((n) => n + 1);
-          }}
-        >
-          Refresh
-        </button>
-        <span className="session-view-switch" role="group" aria-label="Layout">
-          <button
-            type="button"
-            aria-pressed={view.view === 'grid'}
-            onClick={() => change({ view: 'grid' })}
-          >
-            Grid
-          </button>
-          <button
-            type="button"
-            aria-pressed={view.view === 'list'}
-            onClick={() => change({ view: 'list' })}
-          >
-            List
-          </button>
-        </span>
-      </div>
-
-      {data && (
-        <p className="faint fv-summary" role="status">
-          {(data.total?.files ?? data.files).toLocaleString()}{' '}
-          {(data.total?.files ?? data.files) === 1 ? 'file' : 'files'} ·{' '}
-          {(data.total?.folders ?? data.folders).toLocaleString()}{' '}
-          {(data.total?.folders ?? data.folders) === 1 ? 'folder' : 'folders'} ·{' '}
-          {formatBytes(data.total?.size ?? data.totalSize)}
-          {(data.total?.newest ?? data.newest)
-            ? ` · newest ${formatRelative((data.total?.newest ?? data.newest)!)}`
-            : ''}
-          {shown.length !== data.items.length ? ` · showing ${shown.length.toLocaleString()}` : ''}
-          {data.total
-            ? !data.total.complete
-              ? ' · first entries only'
-              : ''
-            : data.truncated
-              ? ' · more entries available'
-              : ''}
-        </p>
-      )}
-
-      <div className="fv-toolbar">
-        {seenAt !== null && changed > 0 && (
-          <span className="fv-changed">
-            <b>{changed}</b> new or changed since you last looked
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                const now = Date.now();
-                writeSeen(projectId, dir, now);
-                setSeenAt(now);
-              }}
-            >
-              Mark all seen
+          <nav className="files-crumbs truncate" aria-label="Folder path">
+            <button type="button" className="fv-crumb" onClick={() => onOpenDir('')}>
+              Project
             </button>
-          </span>
-        )}
-      </div>
-
-      {sheet && (
-        <button
-          type="button"
-          className="fv-backdrop"
-          aria-label="Close filters"
-          onClick={() => setSheet(false)}
-        />
-      )}
-      <div
-        className={`fv-controls${sheet ? ' is-open' : ''}`}
-        role="search"
-        aria-label="Filter this folder"
-      >
-        <div className="fv-line">
-          <input
-            type="search"
-            className="input fv-search"
-            placeholder="Filter by name…"
-            aria-label="Filter by name"
-            value={view.text}
-            onChange={(e) => change({ text: e.target.value })}
-          />
-          <div className="fv-chips" role="group" aria-label="File types">
-            {FILE_GROUPS.map((group) => {
-              const on = view.types.includes(group.id);
+            {crumbs.map((part, i) => {
+              const path = crumbs.slice(0, i + 1).join('/');
               return (
-                <button
-                  key={group.id}
-                  type="button"
-                  className="fv-chip"
-                  aria-pressed={on}
-                  onClick={() =>
-                    change({
-                      types: on
-                        ? view.types.filter((t) => t !== group.id)
-                        : [...view.types, group.id],
-                    })
-                  }
-                >
-                  <FolderTypeIcon type={group.id} />
-                  <span>{group.label}</span>
-                </button>
+                <span key={path}>
+                  <span className="faint"> / </span>
+                  {i === crumbs.length - 1 ? (
+                    <b>{part}</b>
+                  ) : (
+                    <button type="button" className="fv-crumb" onClick={() => onOpenDir(path)}>
+                      {part}
+                    </button>
+                  )}
+                </span>
               );
             })}
-          </div>
-        </div>
-        <div className="fv-line fv-line-b">
-          <div className="fv-field">
-            <label htmlFor={modifiedId}>Modified</label>
-            <Dropdown
-              id={modifiedId}
-              label="Modified"
-              value={view.modified}
-              options={RANGES}
-              onChange={(modified) => change({ modified })}
-            />
-          </div>
-          <div className="fv-field">
-            <label htmlFor={sortId}>Sort by</label>
-            <div className="fv-sort-control">
-              <Dropdown
-                id={sortId}
-                label="Sort by"
-                value={view.sort}
-                options={SORTS}
-                onChange={(sort) => change({ sort, descending: defaultDescending(sort) })}
-              />
-              <button
-                type="button"
-                className="btn btn-icon fv-order"
-                title={
-                  view.descending
-                    ? 'Sorted high to low · switch to low to high'
-                    : 'Sorted low to high · switch to high to low'
-                }
-                aria-label={
-                  view.descending
-                    ? 'Sorted high to low; switch to low to high'
-                    : 'Sorted low to high; switch to high to low'
-                }
-                onClick={() => change({ descending: !view.descending })}
-              >
-                {view.descending ? '↓' : '↑'}
-              </button>
-            </div>
-          </div>
-          <label className={`fv-check${view.recursive ? ' is-checked' : ''}`}>
-            <input
-              type="checkbox"
-              checked={view.recursive}
-              onChange={(e) => change({ recursive: e.target.checked })}
-            />
-            <span className="fv-check-box" aria-hidden="true">
-              <svg width="10" height="10" viewBox="0 0 12 12">
-                <path
-                  d="M2.5 6.2l2.4 2.3 4.6-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            <span>Include subfolders</span>
-          </label>
+          </nav>
           <button
             type="button"
-            className="btn fv-reset"
-            disabled={!active}
-            onClick={() => change({ text: '', types: [], modified: 'any', recursive: false })}
+            className="btn btn-sm fv-filters-button"
+            aria-expanded={sheet}
+            onClick={() => setSheet((v) => !v)}
           >
-            Clear filters
+            Filters{active ? ` (${active})` : ''}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm fv-refresh"
+            title="Read this folder again"
+            onClick={() => {
+              forceRefresh.current = true;
+              setLoading(true);
+              setReload((n) => n + 1);
+            }}
+          >
+            Refresh
+          </button>
+          <span className="session-view-switch" role="group" aria-label="Layout">
+            <button
+              type="button"
+              aria-pressed={view.view === 'grid'}
+              onClick={() => change({ view: 'grid' })}
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              aria-pressed={view.view === 'list'}
+              onClick={() => change({ view: 'list' })}
+            >
+              List
+            </button>
+          </span>
+        </div>
+
+        <div className="fv-toolbar">
+          {data && (
+            <p className="faint fv-summary" role="status">
+              {(data.total?.files ?? data.files).toLocaleString()}{' '}
+              {(data.total?.files ?? data.files) === 1 ? 'file' : 'files'} ·{' '}
+              {(data.total?.folders ?? data.folders).toLocaleString()}{' '}
+              {(data.total?.folders ?? data.folders) === 1 ? 'folder' : 'folders'} ·{' '}
+              {formatBytes(data.total?.size ?? data.totalSize)}
+              {shown.length !== data.items.length
+                ? ` · showing ${shown.length.toLocaleString()}`
+                : ''}
+              {data.total
+                ? !data.total.complete
+                  ? ' · first entries only'
+                  : ''
+                : data.truncated
+                  ? ' · more entries available'
+                  : ''}
+            </p>
+          )}
+
+          {seenAt !== null && changed > 0 && (
+            <span className="fv-changed">
+              <span>
+                <b>{changed}</b> new or changed
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const now = Date.now();
+                  writeSeen(projectId, dir, now);
+                  setSeenAt(now);
+                }}
+              >
+                Mark all seen
+              </button>
+            </span>
+          )}
+        </div>
+
+        {sheet && (
+          <button
+            type="button"
+            className="fv-backdrop"
+            aria-label="Close filters"
+            onClick={() => setSheet(false)}
+          />
+        )}
+        <div
+          className={`fv-controls${sheet ? ' is-open' : ''}`}
+          role="search"
+          aria-label="Filter this folder"
+        >
+          <div className="fv-line">
+            <input
+              type="search"
+              className="input fv-search"
+              placeholder="Filter by name…"
+              aria-label="Filter by name"
+              value={view.text}
+              onChange={(e) => change({ text: e.target.value })}
+            />
+            <div className="fv-chips" role="group" aria-label="File types">
+              {FILE_GROUPS.map((group) => {
+                const on = view.types.includes(group.id);
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    className="fv-chip"
+                    title={group.label}
+                    aria-pressed={on}
+                    onClick={() =>
+                      change({
+                        types: on
+                          ? view.types.filter((t) => t !== group.id)
+                          : [...view.types, group.id],
+                      })
+                    }
+                  >
+                    <FolderTypeIcon type={group.id} />
+                    <span>{group.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="fv-line fv-line-b">
+            <div className="fv-field">
+              <label htmlFor={modifiedId}>Modified</label>
+              <Dropdown
+                id={modifiedId}
+                label="Modified"
+                value={view.modified}
+                options={RANGES}
+                onChange={(modified) => change({ modified })}
+              />
+            </div>
+            <div className="fv-field">
+              <label htmlFor={sortId}>Sort by</label>
+              <div className="fv-sort-control">
+                <Dropdown
+                  id={sortId}
+                  label="Sort by"
+                  value={view.sort}
+                  options={SORTS}
+                  onChange={(sort) => change({ sort, descending: defaultDescending(sort) })}
+                />
+                <button
+                  type="button"
+                  className="btn btn-icon fv-order"
+                  title={
+                    view.descending
+                      ? 'Sorted high to low · switch to low to high'
+                      : 'Sorted low to high · switch to high to low'
+                  }
+                  aria-label={
+                    view.descending
+                      ? 'Sorted high to low; switch to low to high'
+                      : 'Sorted low to high; switch to high to low'
+                  }
+                  onClick={() => change({ descending: !view.descending })}
+                >
+                  {view.descending ? '↓' : '↑'}
+                </button>
+              </div>
+            </div>
+            <label className={`fv-check${view.recursive ? ' is-checked' : ''}`}>
+              <input
+                type="checkbox"
+                checked={view.recursive}
+                onChange={(e) => change({ recursive: e.target.checked })}
+              />
+              <span className="fv-check-box" aria-hidden="true">
+                <svg width="10" height="10" viewBox="0 0 12 12">
+                  <path
+                    d="M2.5 6.2l2.4 2.3 4.6-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span>Include subfolders</span>
+            </label>
+            <button
+              type="button"
+              className="btn fv-reset"
+              disabled={!active}
+              onClick={() => change({ text: '', types: [], modified: 'any', recursive: false })}
+            >
+              Clear filters
+            </button>
+          </div>
+          <button type="button" className="btn fv-done" onClick={() => setSheet(false)}>
+            Show {shown.length.toLocaleString()}
           </button>
         </div>
-        <button type="button" className="btn fv-done" onClick={() => setSheet(false)}>
-          Show {shown.length.toLocaleString()}
-        </button>
       </div>
 
       {error && <div className="error-banner">{error}</div>}

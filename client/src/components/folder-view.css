@@ -5,10 +5,24 @@
   gap: 6px;
   min-width: 0;
 }
-/* Nothing in the toolbar on a wide screen (its Filters button is for phones): no empty row. */
-@media (min-width: 641px) and (pointer: fine) {
-  .fv-toolbar:not(:has(.fv-changed)) {
-    display: none;
+.fv .fv-head {
+  margin-bottom: 0;
+}
+/* Wide screens: header and filters pin under the project's tab bar (--stuck-top). Phones pin the
+   header alone (below), so the wrapper steps aside there. */
+.fv-sticky {
+  position: sticky;
+  top: var(--stuck-top, 0px);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  background: var(--surface);
+}
+@media (max-width: 768px) {
+  .fv-sticky {
+    display: contents;
   }
 }
 .fv-crumb {
@@ -31,6 +45,7 @@
   outline-offset: 1px;
 }
 .fv-summary {
+  flex: 1 1 auto;
   margin: 0;
   font-size: 12.5px;
 }
@@ -38,7 +53,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 12px;
+}
+.fv-toolbar:empty {
+  display: none;
 }
 .fv-changed {
   display: inline-flex;
@@ -105,12 +123,15 @@
 .fv-sort-control .dropdown {
   min-width: 0;
 }
-.fv-search {
-  flex: 1 1 200px;
-  min-width: 160px;
+.fv-controls .fv-search {
+  flex: 1 1 150px;
+  width: 0;
+  min-width: 130px;
 }
 .fv-chips {
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   gap: 6px;
 }
@@ -121,7 +142,7 @@
   gap: 6px;
   box-sizing: border-box;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
@@ -506,7 +527,7 @@ button.fv-row:hover {
   }
   .fv-chips {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     grid-auto-rows: 44px;
     align-content: start;
     align-items: start;
@@ -519,6 +540,10 @@ button.fv-row:hover {
     gap: 4px;
     font-size: 13px;
   }
+  .fv-chip > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .fv-controls .input,
   .fv-controls .dropdown-trigger,
   .fv-controls .btn,
@@ -527,7 +552,7 @@ button.fv-row:hover {
     min-height: 44px;
     font-size: 16px;
   }
-  .fv-search {
+  .fv-controls .fv-search {
     flex: none;
     width: 100%;
     min-width: 0;
