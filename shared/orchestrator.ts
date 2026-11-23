@@ -1,4 +1,17 @@
 import type { AgentSession, CardWithProject, ProjectSummary } from './types.js';
+
+/**
+ * CLIs that can host an orchestrator chat. Grok is one of them: its chat folder gets a
+ * projectmanager MCP config (server/boardMcp.ts), the same tools the others load at launch.
+ */
+export const ORCHESTRATOR_CHAT_PROVIDERS = [
+  'claude',
+  'codex',
+  'grok',
+  'opencode',
+  'antigravity',
+] as const;
+
 export interface OrchestratorConfig {
   id: string;
   name: string;

@@ -233,3 +233,27 @@ it('requests fresh local quota for manual checks and rejects unknown scope first
   expect((await app.request('/orchestrators/missing/tick', { method: 'POST' })).status).toBe(404);
   expect(tick).toHaveBeenCalledTimes(2);
 });
+
+it('accepts Grok as an orchestrator chat agent and still rejects an unknown one', async () => {
+  const open = vi.fn(async () => ({ id: 4 }));
+  const app = new Hono();
+  registerOrchestratorRoutes(
+    app,
+    { state: () => ({ instances: [] }) } as unknown as OrchestratorService,
+    { open } as never,
+  );
+  const ok = await app.request('/orchestrators/master/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providerId: 'grok' }),
+  });
+  expect(ok.status).toBe(200);
+  expect(open).toHaveBeenCalledWith('master', 'grok');
+  const rejected = await app.request('/orchestrators/master/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providerId: 'shell' }),
+  });
+  expect(rejected.status).toBe(400);
+  expect(open).toHaveBeenCalledTimes(1);
+});

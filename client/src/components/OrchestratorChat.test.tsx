@@ -135,7 +135,8 @@ it('offers only configured chat agents and opens the chosen provider', async () 
   );
   const selector = screen.getByRole('button', { name: /Orchestrator chat agent/ });
   fireEvent.click(selector);
-  expect(screen.getAllByRole('option')).toHaveLength(2);
+  expect(screen.getAllByRole('option')).toHaveLength(3);
+  expect(screen.getByRole('option', { name: /Grok/ })).toBeDefined();
   fireEvent.click(screen.getByRole('option', { name: /Claude Code/ }).querySelector('button')!);
   expect(await screen.findByRole('region', { name: 'Master chat' })).toBeDefined();
   expect(api.openOrchestratorChat).toHaveBeenLastCalledWith('master', 'claude');

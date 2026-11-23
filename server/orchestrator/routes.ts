@@ -1,6 +1,7 @@
 ﻿import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { OrchestratorService } from './service.js';
+import { ORCHESTRATOR_CHAT_PROVIDERS } from '../../shared/orchestrator.js';
 import type { OrchestratorChat } from './chat.js';
 const attentionScope = z.object({ projectId: z.number().int().positive().optional() }).strict();
 const attentionDismiss = z
@@ -40,9 +41,7 @@ const config = z.object({
   allowUnknownQuota: z.boolean(),
   quotaMaxAgeMs: z.number().int().min(60000).max(86400000),
 });
-const chatOpen = z
-  .object({ providerId: z.enum(['claude', 'codex', 'antigravity', 'opencode']).optional() })
-  .strict();
+const chatOpen = z.object({ providerId: z.enum(ORCHESTRATOR_CHAT_PROVIDERS).optional() }).strict();
 const chatCheck = z
   .object({
     focus: z.enum(['all', 'todo', 'in_progress', 'review', 'attention', 'plan', 'goal']).optional(),

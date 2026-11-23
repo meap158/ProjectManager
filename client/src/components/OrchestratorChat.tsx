@@ -7,10 +7,15 @@ import type { AgentSession } from '../../../shared/types';
 import { DRAFT_REFUSAL, ownerDrafting } from '../../../shared/drafting';
 import { Link } from 'react-router';
 import { serialPoll } from '../lib/serialPoll';
-import type { OrchestratorChatWork, OrchestratorConfig } from '../../../shared/orchestrator';
+import {
+  ORCHESTRATOR_CHAT_PROVIDERS,
+  type OrchestratorChatWork,
+  type OrchestratorConfig,
+} from '../../../shared/orchestrator';
 import './orchestrator-chat.css';
 
 const CHAT_OPEN_KEY = 'pm.orchestrator.chatOpen';
+const CHAT_AGENTS = new Set<string>(ORCHESTRATOR_CHAT_PROVIDERS);
 
 function readChatOpen(instanceId: string): boolean {
   try {
@@ -207,15 +212,11 @@ export function OrchestratorChat({
             label="Orchestrator chat agent"
             disabled={busy}
             value={
-              activeSession?.providerId ??
-              instance.providers?.find((p) =>
-                ['claude', 'codex', 'opencode', 'antigravity'].includes(p),
-              ) ??
-              ''
+              activeSession?.providerId ?? instance.providers?.find((p) => CHAT_AGENTS.has(p)) ?? ''
             }
             onChange={(provider) => void open(provider)}
             options={(instance.providers ?? [])
-              .filter((p) => ['claude', 'codex', 'opencode', 'antigravity'].includes(p))
+              .filter((p) => CHAT_AGENTS.has(p))
               .map((provider) => ({
                 value: provider,
                 icon: <ProviderIcon id={provider} size={14} />,
