@@ -15,6 +15,7 @@ import {
   editDiff,
   proposedPlan,
   statusLine,
+  receiptText,
 } from './SessionChat';
 
 vi.mock('../api', () => ({
@@ -233,6 +234,16 @@ describe('SessionChat keys behave as in the terminal (PM-116)', () => {
     await screen.findByText('second message');
     expect(box().value).toBe('not sent yet');
     sessionStorage.clear();
+  });
+});
+
+describe('receipt text for a sent message', () => {
+  it('drops image markers, so a send with pictures is recognised in the transcript', () => {
+    expect(receiptText('[Image #15]Check this cli right now')).toBe('Check this cli right now');
+    expect(receiptText('[Image #2][Image #3] two pictures')).toBe('two pictures');
+    expect(receiptText('[image]')).toBe('');
+    expect(receiptText('  plain text  ')).toBe('plain text');
+    expect(receiptText(undefined)).toBe('');
   });
 });
 

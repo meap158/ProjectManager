@@ -64,6 +64,16 @@ interface Entry {
   result?: ChatItem;
 }
 
+/**
+ * A transcript user message as it was typed: the CLIs add a marker for each pasted image
+ * ("[Image #15]" in front of the text for Claude Code, a bare "[image]" for the picture itself),
+ * which the pending copy of the same send does not have. Without this the two never matched and
+ * the message showed twice, one still "waiting for CLI confirmation".
+ */
+export function receiptText(text: string | undefined): string {
+  return (text ?? '').replace(/\[image(?:\s*#\d+)?(?::[^\]]*)?\]/gi, '').trim();
+}
+
 function merge(items: ChatItem[]): Entry[] {
   const entries: Entry[] = [];
   const byTool = new Map<string, Entry>();
@@ -1122,6 +1132,7 @@ export function SessionChat({
       {
         id: pendingId,
         text: text || shown,
+        imageOnly: !text,
         label: shown,
         delivery: 'sending',
         before: items.filter((i) => i.kind === 'user').map((i) => i.id),
@@ -1184,6 +1195,8 @@ export function SessionChat({
     {
       id: number;
       text: string;
+      /** Only pictures were sent: the transcript records them as image markers with no text. */
+      imageOnly: boolean;
       label: string;
       delivery: 'sending' | 'accepted' | 'queued' | 'unknown';
       before: string[];
@@ -1199,7 +1212,7 @@ export function SessionChat({
         const receipt = items.find(
           (i) =>
             i.kind === 'user' &&
-            i.text?.trim() === p.text &&
+            (receiptText(i.text) === p.text || (p.imageOnly && receiptText(i.text) === '')) &&
             !p.before.includes(i.id) &&
             !claimed.has(i.id),
         );
