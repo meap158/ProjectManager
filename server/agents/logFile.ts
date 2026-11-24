@@ -13,6 +13,7 @@ import {
   readFileSync,
   readSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 
@@ -26,6 +27,9 @@ function baseFile(file: string): string {
 /** Bytes dropped from the head of `file` by earlier compactions (0 if never compacted). */
 export function logBase(file: string): number {
   try {
+    // Almost no log is compacted: a stat that reports "missing" without throwing is far cheaper
+    // than a read that throws ENOENT, and this runs for every session on every tick.
+    if (!statSync(baseFile(file), { throwIfNoEntry: false })) return 0;
     const value = Number(readFileSync(baseFile(file), 'utf8').trim());
     return Number.isSafeInteger(value) && value > 0 ? value : 0;
   } catch {
