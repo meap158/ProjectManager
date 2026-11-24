@@ -153,7 +153,16 @@ export class LanBundle {
    * earlier build still fetch its chunks), or index.html for a page navigation when the newest
    * build is fresh. False: not ours, the caller hands it to Vite.
    */
-  async serve(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  async serve(
+    req: IncomingMessage,
+    res: ServerResponse,
+    /**
+     * Remote pages (through the tunnel): when the newest build is behind the source or a rebuild
+     * failed, serve it anyway. Vite's dev modules are about 110 requests over a slow link and
+     * showed a blank page there; a page a few edits old shows the app, and the next load rebuilds.
+     */
+    allowStale = false,
+  ): Promise<boolean> {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     this.prune();
     let pathname: string;
@@ -165,7 +174,7 @@ export class LanBundle {
     if (pathname !== '/') {
       // Hashed chunks from any kept build; unhashed public files (icons) only when fresh.
       const hashed = pathname.startsWith('/assets/');
-      const fresh = this.builds.find((b) => b.dir === this.current());
+      const fresh = allowStale ? this.builds[0] : this.builds.find((b) => b.dir === this.current());
       const candidates = hashed ? this.builds : fresh ? [fresh] : [];
       for (const build of candidates) {
         const file = path.join(build.dir, pathname);
@@ -180,6 +189,10 @@ export class LanBundle {
     const navigation = (req.headers.accept ?? '').includes('text/html');
     if (!navigation) return false;
     let dir = this.current();
+    if (!dir && allowStale && this.builds[0]) {
+      this.start(); // Rebuild for the next load; show the newest build meanwhile.
+      dir = this.builds[0].dir;
+    }
     if (!dir) {
       // A build takes about a second: worth waiting for, as a dev-loaded page also runs
       // development React for the whole visit.

@@ -27,7 +27,9 @@ function setup(waitMs = 30) {
     waitMs,
   );
   const server: Server = createServer((req, res) => {
-    void bundle.serve(req, res).then((served) => served || res.writeHead(200).end('dev'));
+    void bundle
+      .serve(req, res, req.headers['x-test-stale'] === '1')
+      .then((served) => served || res.writeHead(200).end('dev'));
   });
   cleanup.push(() => {
     server.close();
@@ -99,6 +101,22 @@ describe('LanBundle', () => {
     await settle();
     expect((await get('/')).body).toBe('<p>build 2</p>');
     expect((await get('/assets/chunk-1.js', '*/*')).status).toBe(200); // Kept for a while.
+  });
+
+  it('serves the newest build to a remote page even when the source has moved past it', async () => {
+    const { bundle, builds, get, settle } = setup();
+    await get('/');
+    builds[0]!.done();
+    await settle();
+    bundle.changed();
+    const stale = { 'x-test-stale': '1' };
+    // A LAN page still takes the dev modules; a remote page shows the newest build.
+    expect((await get('/')).body).toBe('dev');
+    expect((await get('/', 'text/html', stale)).body).toBe('<p>build 1</p>');
+    expect((await get('/icon.svg', '*/*', stale)).body).toBe('<svg/>');
+    expect(builds).toHaveLength(2); // And a rebuild started for the next load.
+    // With no build at all there is nothing to show: dev modules.
+    expect((await setup().get('/', 'text/html', stale)).body).toBe('dev');
   });
 
   it('stays on dev modules after a failed build, and waits before trying again', async () => {

@@ -10,7 +10,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import { openDb } from './db.js';
 import { ALREADY_RUNNING_MARKER, claimInstance, isAlive, releaseInstance } from './instance.js';
-import { LAN_HEADER, LanAccess } from './lan.js';
+import { LAN_HEADER, LanAccess, REMOTE_HEADER } from './lan.js';
 import { LanBundle, viteBuilder } from './lanBundle.js';
 import { handlePreviewUpgrade, previewHostPort, proxyPreviewHost } from './previewHost.js';
 import { RemoteAccess, viaCloudflare } from './remote.js';
@@ -176,7 +176,7 @@ async function main() {
       // Remote requests carry the LAN marker too, so they get the production bundle as well.
       else if (req.headers[LAN_HEADER] !== '1') vite.middlewares(req, res);
       else
-        void lanBundle.serve(req, res).then(
+        void lanBundle.serve(req, res, req.headers[REMOTE_HEADER] !== undefined).then(
           (served) => served || vite.middlewares(req, res),
           () => vite.middlewares(req, res),
         );
