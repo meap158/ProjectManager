@@ -152,6 +152,74 @@ async function lookupBinary(binary: string): Promise<{ path: string | null; reas
   });
 }
 
+/**
+ * CLIs whose `--version` is a safe, quick probe. A CLI can resolve on PATH and still not run:
+ * Codex updates itself, and a half-finished update (2026-11-25) left its native package without
+ * a package.json, so every launch died with "Missing optional dependency" within seconds. Each
+ * resume then counted as a failed conversation and sessions refused to restart.
+ */
+const PROBED = new Set(['claude', 'codex', 'grok', 'opencode']);
+const HEALTHY_MS = 5 * 60_000;
+/** A broken install is probed again soon, so a fix is noticed within seconds. */
+const BROKEN_MS = 20_000;
+const health = new Map<string, { at: number; broken: string | null }>();
+
+/** The error line a failed CLI printed, short enough for a banner. */
+export function brokenReason(name: string, stderr: string): string {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  // The thrown message ("Error: Missing ..."), not the source line that threw it.
+  const line =
+    lines.find((l) => /^\w*Error:/.test(l)) ??
+    lines.find((l) => /missing|cannot find|not found/i.test(l)) ??
+    lines[0] ??
+    '';
+  const text = line.replace(/^Error:\s*/, '').slice(0, 200);
+  return `${name} is installed but does not start${text ? `: ${text}` : ''}`;
+}
+
+/**
+ * Why a provider's CLI cannot run, or null when it runs (or cannot be told). Only a failed exit
+ * counts: a slow or timed-out probe on a busy machine says nothing about the install.
+ */
+export async function providerBroken(id: string): Promise<string | null> {
+  const provider = getProvider(id);
+  if (!provider?.binary || !PROBED.has(id)) return null;
+  const cached = health.get(id);
+  if (cached && Date.now() - cached.at < (cached.broken ? BROKEN_MS : HEALTHY_MS)) {
+    return cached.broken;
+  }
+  let broken: string | null = null;
+  try {
+    const argv = await resolveArgv([provider.binary]);
+    broken = await new Promise<string | null>((resolve) => {
+      execFile(
+        argv[0]!,
+        [...argv.slice(1), '--version'],
+        { timeout: 20_000, windowsHide: true },
+        (error, _stdout, stderr) => {
+          if (!error) return resolve(null);
+          const failedExit = typeof (error as NodeJS.ErrnoException).code === 'number';
+          resolve(failedExit ? brokenReason(provider.name, String(stderr)) : null);
+        },
+      );
+    });
+  } catch {
+    // Not found: lookupBinary reports that case.
+  }
+  health.set(id, { at: Date.now(), broken });
+  return broken;
+}
+
+/** Probe again on the next look (a launch just failed fast, or the owner reinstalled). */
+export function forgetProviderHealth(id?: string): void {
+  if (id) health.delete(id);
+  else health.clear();
+  cache = null;
+}
+
 function defaultShell(): string[] {
   // No login wrapper: the supervisor passes the command straight to the OS.
   return process.platform === 'win32' ? ['cmd.exe'] : [process.env.SHELL || '/bin/sh'];
@@ -198,6 +266,7 @@ const CACHE_MS = 30_000;
 
 export async function providerStatuses(force = false): Promise<AgentProviderStatus[]> {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.statuses;
+  if (force) health.clear(); // An explicit refresh (Settings) probes the installs again too.
   const statuses = await Promise.all(
     PROVIDERS.map(async (p): Promise<AgentProviderStatus> => {
       const install = recipeFor(p) ?? null;
@@ -210,11 +279,12 @@ export async function providerStatuses(force = false): Promise<AgentProviderStat
         };
       }
       const found = await lookupBinary(p.binary!);
+      const broken = found.path !== null ? await providerBroken(p.id) : null;
       return {
         ...p,
-        available: found.path !== null,
+        available: found.path !== null && broken === null,
         resolvedPath: found.path,
-        ...(found.reason ? { unavailableReason: found.reason } : {}),
+        ...(found.reason || broken ? { unavailableReason: broken ?? found.reason } : {}),
         install,
       };
     }),

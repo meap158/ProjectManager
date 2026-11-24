@@ -130,8 +130,10 @@ import {
   buildDispatchArgv,
   buildInteractiveArgv,
   buildResumeArgv,
+  forgetProviderHealth,
   getProvider,
   providerAvailable,
+  providerBroken,
   supportsAutonomy,
 } from './providers.js';
 import { resolveArgv } from './resolve.js';
@@ -2830,6 +2832,15 @@ export class AgentSupervisor {
     if (this.live.has(key) || this.starting.has(key)) return;
     this.starting.add(key);
     try {
+      // A CLI that is installed but cannot run (a half-finished self-update) would exit within
+      // seconds, and that counts as a failed resume. Stop before touching any state.
+      const brokenCli = await providerBroken(row.provider_id);
+      if (brokenCli) {
+        throw new AgentError(
+          503,
+          `${brokenCli}. Reinstall it (Settings, Agents), then press Restart.`,
+        );
+      }
       const parsedCmd = JSON.parse(row.command_json) as {
         command: string[];
         env: Record<string, string>;
@@ -3126,6 +3137,12 @@ export class AgentSupervisor {
     const spawned = this.lastSpawn.get(key);
     if (spawned?.resumed && code !== 0 && Date.now() - spawned.at < RESUME_FAIL_MS) {
       this.resumeFailed.add(key);
+      // Dying this fast may be the CLI itself (the install broke after the last probe): probe
+      // again, and if so it was not the conversation, so the next restart may resume it.
+      forgetProviderHealth(row.provider_id);
+      void providerBroken(row.provider_id).then((broken) => {
+        if (broken) this.resumeFailed.delete(key);
+      });
       if (spawned.byUser) {
         const error =
           'The saved conversation failed to resume. Kept the conversation target; inspect the terminal log before retrying.';
