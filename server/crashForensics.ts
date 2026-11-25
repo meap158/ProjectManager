@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startFreezeWatchdog } from './freezeWatchdog.js';
 
 // Evidence for crashes that leave no JavaScript error behind (PM-1085). The server went down with
 // "heap out of memory" while using 190 MB of a 4 GB limit (the machine itself was out of memory),
@@ -146,6 +147,9 @@ export function installCrashForensics(dataDir: string): void {
   }
 
   process.on('exit', (code) => note(`exit code=${code}; ${memoryLine()}`));
+
+  // A frozen server logs nothing itself; a worker thread notes the freeze and where it is stuck.
+  startFreezeWatchdog(crashLog);
 
   let lastLow = 0;
   let sampling = false;

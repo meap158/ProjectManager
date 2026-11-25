@@ -189,7 +189,11 @@ anything.
   `data/server-output.log` (`[launch] server stopped (...)` says what the exit code means; `[memory]` names the
   biggest processes when the machine is low; `[health]` is a memory line every 10 minutes). Exit
   3221225786 is a console Ctrl+C or close sent to every process on the console. A "heap out of memory" at a
-  small heap means the machine ran out of memory, not the app. Code is in `server/crashForensics.ts`.
+  small heap means the machine ran out of memory, not the app. A server that is alive but silent is a
+  freeze: `[watchdog] main thread unresponsive` lines in `server-crashes.log` give its stack
+  (`server/freezeWatchdog.ts`), and the agent host ends every session 20s after losing the server, so a
+  freeze looks like all sessions dying at once (`no server attached` in `agent-host.log`). Code is in
+  `server/crashForensics.ts`.
 
 - PM-1110: the scanner's file list (`server/analysis/fileList.ts`, `scc.ts`) skips linked git worktrees
   inside a project and untracked files in dot folders, except `DOT_DIRS_WITH_SOURCE`. Tracked files
