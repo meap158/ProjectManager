@@ -8,6 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { createApp } from './app.js';
 import { config } from './config.js';
+import { installCrashForensics } from './crashForensics.js';
 import { openDb } from './db.js';
 import { ALREADY_RUNNING_MARKER, claimInstance, isAlive, releaseInstance } from './instance.js';
 import { LAN_HEADER, LanAccess, REMOTE_HEADER } from './lan.js';
@@ -38,6 +39,8 @@ process.on('uncaughtExceptionMonitor', (error, origin) => {
   }
   process.stderr.write(detail);
 });
+
+installCrashForensics(config.dataDir);
 
 async function main() {
   // Must run before the database/supervisor start: a second server would relaunch the same

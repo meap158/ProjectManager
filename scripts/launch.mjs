@@ -12,9 +12,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { childOutcome, recordServerOutput, restartBudget } from './serverRecovery.mjs';
+import {
+  childOutcome,
+  describeExit,
+  recordServerOutput,
+  restartBudget,
+} from './serverRecovery.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIN_NODE = [22, 13];
@@ -195,9 +201,21 @@ function shutdown(code = 0) {
   process.exit(code);
 }
 
-process.on('SIGINT', () => shutdown(0));
-process.on('SIGTERM', () => shutdown(0));
-process.on('SIGHUP', () => shutdown(0));
+// Say which signal ended the launcher: on Windows a stray console Ctrl+C or close reaches every
+// process on the console, and the server then stopped with nothing recording who asked.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  try {
+    process.on(signal, () => {
+      recordServerOutput(
+        dataDir,
+        `\n${new Date().toISOString()} [launch] received ${signal} (pid ${process.pid}, parent ${process.ppid}); shutting down\n`,
+      );
+      shutdown(0);
+    });
+  } catch {
+    // SIGBREAK exists only on Windows.
+  }
+}
 process.on('exit', () => killTree(child));
 
 function startServer(port) {
@@ -309,7 +327,11 @@ for (let attempt = 0; attempt < 5; attempt++) {
       const outcome = await exited;
       if (shuttingDown) break;
       killTree(child);
-      const detail = `code=${outcome.code} signal=${outcome.signal ?? 'none'}${outcome.error ? ` error=${outcome.error}` : ''}`;
+      const detail =
+        `code=${outcome.code} signal=${outcome.signal ?? 'none'}` +
+        `${outcome.error ? ` error=${outcome.error}` : ''}` +
+        `; ${describeExit(outcome.code, outcome.signal)}` +
+        `; machine free=${Math.round(os.freemem() / 1048576)}MB of ${Math.round(os.totalmem() / 1048576)}MB`;
       recordServerOutput(
         dataDir,
         `\n${new Date().toISOString()} [launch] server stopped (${detail})\n`,

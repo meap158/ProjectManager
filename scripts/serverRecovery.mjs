@@ -18,6 +18,29 @@ export function recordServerOutput(dataDir, text) {
   }
 }
 
+/** Windows exit codes that say how a process ended, as the unsigned and signed forms. */
+const EXIT_MEANINGS = new Map([
+  [0xc000013a, 'console Ctrl+C or close event (sent to every process on the console)'],
+  [0xc0000005, 'access violation (native crash)'],
+  [0xc0000409, 'fail-fast abort (native crash or stack buffer overrun)'],
+  [0xc00000fd, 'stack overflow'],
+  [0xc0000142, 'a DLL failed to start (often out of desktop heap or memory)'],
+  [0xc0000017, 'not enough virtual memory'],
+  [0xc0000035, 'object name collision'],
+  [0x40010004, 'terminated from a debugger or by a console close'],
+]);
+
+/** What an exit code or signal means, for the line that says why the server stopped. */
+export function describeExit(code, signal) {
+  if (signal) return `ended by signal ${signal}`;
+  if (code === null || code === undefined) return 'no exit code';
+  if (code === 0) return 'exited normally';
+  const meaning = EXIT_MEANINGS.get(code >>> 0);
+  if (meaning) return meaning;
+  if (code === 1) return 'exited with an error (see the FATAL line above, or a JS exception)';
+  return `exited with code ${code}`;
+}
+
 /** Bound crash loops, but let a server that ran stably recover again later. */
 export function restartBudget(limit = 5, windowMs = 5 * 60_000) {
   let attempts = [];
