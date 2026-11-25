@@ -183,6 +183,14 @@ anything.
 
 ## Gotchas
 
+- PM-1085: when the server or an agent host dies, read the evidence in this order: `data/server-crashes.log`
+  (FATAL JS errors, `received SIGINT/SIGHUP...`, and an `exit code=` line with memory), `data/crash-reports/`
+  (Node diagnostic reports with native stacks, written for V8 aborts and uncaught exceptions),
+  `data/server-output.log` (`[launch] server stopped (...)` says what the exit code means; `[memory]` names the
+  biggest processes when the machine is low; `[health]` is a memory line every 10 minutes). Exit
+  3221225786 is a console Ctrl+C or close sent to every process on the console. A "heap out of memory" at a
+  small heap means the machine ran out of memory, not the app. Code is in `server/crashForensics.ts`.
+
 - PM-1110: the scanner's file list (`server/analysis/fileList.ts`, `scc.ts`) skips linked git worktrees
   inside a project and untracked files in dot folders, except `DOT_DIRS_WITH_SOURCE`. Tracked files
   always count. Without it a project with `.worktrees` counted every checkout and hit the 50k cap.
