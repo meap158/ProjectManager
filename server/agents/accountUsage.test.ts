@@ -1,31 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { parseAccountLimits, readCodexAccountUsage } from './accountUsage.js';
-import { resolveArgv } from './resolve.js';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-vi.mock('./resolve.js', () => ({ resolveArgv: vi.fn() }));
-
-it('rejects a service account identity that differs from the requested credential file', async () => {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'pm-usage-identity-'));
-  try {
-    const payload = Buffer.from(JSON.stringify({ email: 'expected@example.com' })).toString(
-      'base64url',
-    );
-    writeFileSync(
-      path.join(home, 'auth.json'),
-      JSON.stringify({ tokens: { id_token: `x.${payload}.x` } }),
-    );
-    const script = `process.stdin.setEncoding('utf8');let b='';process.stdin.on('data',c=>{b+=c;let n;while((n=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,n));b=b.slice(n+1);if(m.method==='initialized')continue;const result=m.id===2?{account:{type:'chatgpt',email:'other@example.com'}}:{};process.stdout.write(JSON.stringify({id:m.id,result})+'\\n');}});`;
-    vi.mocked(resolveArgv).mockResolvedValue([process.execPath, '-e', script]);
-    expect(await readCodexAccountUsage(home)).toMatchObject({
-      status: 'unavailable',
-      limits: null,
-    });
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
 
 it('parses current account windows and never turns missing or malformed data into zero usage', () => {
   const now = Date.parse('2026-10-18T00:00:00Z');
@@ -75,12 +52,37 @@ it('parses current account windows and never turns missing or malformed data int
   ).toBeNull();
 });
 
-it('uses an isolated profile for only initialize/account reads, then terminates the helper', async () => {
-  const script = `process.stdin.setEncoding('utf8'); let b=''; process.stdin.on('data',chunk=>{b+=chunk;let n;while((n=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,n));b=b.slice(n+1);if(m.method==='initialized')continue;if(!['initialize','account/read','account/rateLimits/read'].includes(m.method))process.exit(3);let result={};if(m.method==='account/read')result={account:{type:'chatgpt'}};if(m.method==='account/rateLimits/read')result={rateLimits:{primary:{usedPercent:42,windowDurationMins:300}}};process.stdout.write(JSON.stringify({id:m.id,result})+'\\n');}});`;
-  vi.mocked(resolveArgv).mockResolvedValue([process.execPath, '-e', script]);
-  const before = process.env.CODEX_HOME;
-  const result = await readCodexAccountUsage('isolated-test-profile');
-  expect(result.status).toBe('fresh');
-  expect(result.limits?.windows[0]?.usedPercent).toBe(42);
-  expect(process.env.CODEX_HOME).toBe(before);
+it('reads workspace quota without using or changing the refresh token', async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'pm-usage-'));
+  const file = path.join(home, 'auth.json');
+  const auth = JSON.stringify({
+    tokens: { account_id: 'team', access_token: 'access', refresh_token: 'never-send' },
+  });
+  const usage = {
+    rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18000 } },
+  };
+  const request = vi.spyOn(globalThis, 'fetch');
+  try {
+    writeFileSync(file, auth);
+    request.mockResolvedValueOnce(Response.json({ ...usage, account_id: 'team' }));
+    const result = await readCodexAccountUsage(home);
+    expect(result.status).toBe('fresh');
+    expect(result.limits?.windows[0]?.usedPercent).toBe(42);
+    expect(request).toHaveBeenCalledWith(
+      'https://chatgpt.com/backend-api/wham/usage',
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer access', 'ChatGPT-Account-Id': 'team' },
+        redirect: 'error',
+      }),
+    );
+    request.mockResolvedValueOnce(Response.json({ ...usage, account_id: 'personal' }));
+    expect((await readCodexAccountUsage(home)).status).toBe('unavailable');
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await readCodexAccountUsage(home)).status).toBe('expired');
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(readFileSync(file, 'utf8')).toBe(auth);
+  } finally {
+    request.mockRestore();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

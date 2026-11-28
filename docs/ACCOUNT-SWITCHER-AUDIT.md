@@ -87,3 +87,8 @@ When Codex rejects a saved login, sign in to the intended workspace with `codex 
 then use **Save current CLI login** in Settings. Saving replaces the old credentials for
 the matching workspace and login and clears its cached usage so the next check uses the
 new sign-in. A personal workspace and a Team workspace can share an email address.
+
+Codex quota checks use the existing access token and workspace ID against the ChatGPT
+usage endpoint. They never start Codex or redeem a refresh token. Codex itself renews
+credentials when it runs. A quota check can report an expired token for an inactive
+profile until that profile runs again.

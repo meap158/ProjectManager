@@ -95,8 +95,7 @@ export class CodexAccounts {
   /**
    * Where each home's usage is read from (PM-173). Usage belongs to the account, so homes with
    * the same workspace and login share one read (the default login first). A second
-   * copy of a login is never started just to read usage: the CLI refreshes its token on start,
-   * and refresh tokens are single-use, so that could end the other copy's session.
+   * copy of a login never needs a separate quota request.
    */
   private usageSources(): Map<string, string> {
     const firstByIdentity = new Map<string, string>();
@@ -106,8 +105,7 @@ export class CodexAccounts {
       if (identity && !firstByIdentity.has(identity)) firstByIdentity.set(identity, home);
       sources.set(home, (identity && firstByIdentity.get(identity)) || home);
     }
-    // The saved copy of the login in ~/.codex is never started: its refresh token is stale once
-    // Codex refreshes the default one (PM-243), and using it could sign the default out.
+    // Prefer the live access token because Codex may have renewed it since the last save.
     const inUse = this.defaultMatch();
     if (inUse && sources.has(this.home(inUse))) sources.set(this.home(inUse), this.defaultHome());
     return sources;
