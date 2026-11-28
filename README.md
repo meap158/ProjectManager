@@ -353,6 +353,7 @@ card reaches Review or Done the next one in the queue takes over.
   Each pane keeps everyday controls beside Close when space permits, with recovery and account
   switching under Session actions.
 - **Stay organized.** Filter by project, agent, activity or task name, and rename sessions.
+  Rename Codex sessions in ProjectManager to set their names here and in the terminal.
 - **Plan usage at a glance.** See your 5-hour and weekly limits and when they reset (Claude Code
   and Codex). Near a limit, Settings shows what the next automatic switch will be and why it is
   waiting; a working session is never interrupted by a switch.

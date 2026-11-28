@@ -183,6 +183,9 @@ anything.
 
 ## Gotchas
 
+- PM-1417: Codex uses the same title index for generated and manual names. Sync ProjectManager
+  names out to Codex only. Claude and Grok still expose manual names separately.
+
 - PM-1403: CPU budget reads memory and disk capacity through its existing GET poll. Disk usage
   measures the data drive and, on Windows, a separate temporary files drive when applicable.
   Keep failed disk readings independent of CPU and memory.

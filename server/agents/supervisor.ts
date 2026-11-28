@@ -100,7 +100,6 @@ import { slimResumeImages } from './codexImages.js';
 import {
   antigravityConversationFor,
   claudeCustomTitle,
-  codexThreadName,
   grokManualTitle,
   grokSessionExists,
   openCodeSessionFor,
@@ -3317,9 +3316,8 @@ export class AgentSupervisor {
   // ---- Names, in sync with the CLIs' own (/rename) ----------------------------------------
   // App -> CLI: a name chosen at creation goes in as a launch flag (Claude --name) or, like any
   // rename here, is typed into the CLI as `/rename <name>` once it is idle (kept in settings
-  // until then, so it survives restarts). CLI -> app: a /rename made in the CLI (Claude's
-  // transcript, Codex's session index, Grok's manual title) renames the session here. Automatic
-  // titles never do. While a rename from here is pending, the CLI's old name is ignored.
+  // until then, so it survives restarts). Claude and Grok expose manual titles separately.
+  // Codex writes generated and manual names to the same index, so its names sync only outward.
 
   /** Keeps names in sync every `intervalMs` (server/index.ts). */
   syncTitlesPeriodically(intervalMs = 10_000): void {
@@ -3339,14 +3337,6 @@ export class AgentSupervisor {
         `SELECT * FROM agent_sessions WHERE status = 'running' AND provider_id IN ('claude', 'codex', 'grok')`,
       )
       .all() as unknown as SessionRow[];
-    // The selected Codex login reads several credential files: once per pass, not per session.
-    // Titles never read the card queue, so its map stays empty here.
-    const batch: SessionBatch = {
-      autoContinue: new Map(),
-      queued: new Map(),
-      baseFiles: new Map(),
-      cards: new Map(),
-    };
     for (const row of rows) {
       if (!this.live.has(`session:${row.id}`)) continue;
       const pending = getSetting<string>(this.db, renameKey(row.id));
@@ -3362,8 +3352,9 @@ export class AgentSupervisor {
         deleteSetting(this.db, renameKey(row.id));
         continue;
       }
-      const id = this.conversationOf(row, batch);
-      const title = id ? this.cliTitle(row, id, batch) : null;
+      if (row.provider_id === 'codex') continue;
+      const id = this.conversationOf(row);
+      const title = id ? this.cliTitle(row, id) : null;
       if (!title || title === getSetting<string>(this.db, seenTitleKey(row.id))) continue;
       setSetting(this.db, seenTitleKey(row.id), title);
       if (title !== row.name) {
@@ -3413,10 +3404,8 @@ export class AgentSupervisor {
     return id;
   }
 
-  private cliTitle(row: SessionRow, id: string, batch?: SessionBatch): string | null {
+  private cliTitle(row: SessionRow, id: string): string | null {
     if (row.provider_id === 'claude') return claudeCustomTitle(row.cwd, id);
-    if (row.provider_id === 'codex')
-      return codexThreadName(id, os.homedir(), this.sessionCodexProfile(row, batch)?.home);
     return grokManualTitle(row.cwd, id);
   }
 

@@ -5,11 +5,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AgentRun, AgentSession } from '../../shared/types.js';
 import { createApp } from '../app.js';
 import { openDb, type Db } from '../db.js';
 import { AgentSupervisor } from './supervisor.js';
+import * as conversations from './conversations.js';
 import { setSetting, getSetting, insertCard, insertProject } from '../store.js';
 
 const HOST = { host: 'localhost:5180' };
@@ -74,6 +75,29 @@ afterAll(async () => {
 });
 
 describe('providers', () => {
+  it('keeps a Codex session name when its thread index contains a generated title', async () => {
+    const res = await call('POST', `/projects/${projectId}/agent-sessions`, {
+      name: 'Lesson editor',
+      command: [NODE, '-e', LONG],
+      terminal: 'pipe',
+      supervise: false,
+    });
+    const session = (await res.json()) as AgentSession;
+    const indexedTitle = vi.spyOn(conversations, 'codexThreadName').mockReturnValue('continue');
+    try {
+      testDb
+        .prepare("UPDATE agent_sessions SET provider_id = 'codex', resume_json = ? WHERE id = ?")
+        .run(
+          JSON.stringify(['codex', 'resume', '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b12']),
+          session.id,
+        );
+      app.supervisor.syncTitles();
+      expect((await getSession(session.id)).name).toBe('Lesson editor');
+    } finally {
+      indexedTitle.mockRestore();
+      await call('DELETE', `/agent-sessions/${session.id}`);
+    }
+  });
   it('replays recorded geometry without inferring a legacy canvas from the archive', async () => {
     const created = (await (
       await call('POST', `/projects/${projectId}/agent-sessions`, {

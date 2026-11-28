@@ -189,7 +189,7 @@ export function claudeCustomTitle(cwd: string, id: string, home = os.homedir()):
   return null;
 }
 
-/** The name you gave a Codex thread with /rename (Codex records no automatic names for them). */
+/** The latest indexed Codex title. Generated and manual names share this index. */
 export function codexThreadName(
   id: string,
   home = os.homedir(),
