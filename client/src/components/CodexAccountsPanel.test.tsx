@@ -212,6 +212,18 @@ describe('CodexAccountsPanel (PM-164)', () => {
     );
   });
 
+  it('leaves the signed-out regular CLI row inactive when a saved Codex account is selected', async () => {
+    vi.mocked(api.getCodexAccountsRefreshing).mockResolvedValue({
+      ...baseState,
+      activeProfileId: baseState.accounts[0]!.id,
+      defaultAccount: { available: false },
+    });
+    render(<CodexAccountsPanel onError={vi.fn()} />);
+    const row = (await screen.findByText('Default Codex account')).closest('li')!;
+    expect(within(row).queryByText('active')).toBeNull();
+    expect(screen.getByText('active: Work Pro')).toBeDefined();
+  });
+
   it('imports a saved auth.json profile and toggles auto-switch', async () => {
     vi.mocked(api.getCodexAccounts).mockResolvedValue(baseState);
     vi.mocked(api.setCodexAutoSwitch).mockResolvedValue({ ...baseState, autoSwitch: false });

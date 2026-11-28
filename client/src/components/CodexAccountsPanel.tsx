@@ -271,12 +271,15 @@ export function CodexAccountsPanel({
     if (ok) setRenamingId(null);
   }
 
-  // Both providers copy the selected login to their normal CLI credentials file.
+  const defaultIsActive =
+    !!state?.defaultAccount?.available && (isClaude || state.activeProfileId === null);
   const activeLabel =
     state === null
       ? 'loading…'
       : state.activeProfileId === null
-        ? 'Default CLI account'
+        ? defaultIsActive
+          ? 'Default CLI account'
+          : 'No CLI login'
         : (state.accounts.find((a) => a.id === state.activeProfileId)?.name ??
           'Default CLI account');
 
@@ -588,7 +591,11 @@ export function CodexAccountsPanel({
           </span>
           <ul ref={listRef} className="list codex-accounts-list">
             <li className="codex-account-row">
-              <span className="status-dot green" role="img" aria-label="Active account" />
+              {defaultIsActive ? (
+                <span className="status-dot green" role="img" aria-label="Active account" />
+              ) : (
+                <span className="status-dot" aria-hidden="true" />
+              )}
               <span className="codex-account-info">
                 <b>Default {cliTitle} account</b>{' '}
                 <span className="faint" style={{ fontSize: 12.5 }}>
@@ -607,7 +614,7 @@ export function CodexAccountsPanel({
                   </>
                 )}
                 {/* Active tag sits with the name, never in the action button row (mobile). */}
-                <span className="badge badge-done">active</span>
+                {defaultIsActive && <span className="badge badge-done">active</span>}
                 {state.defaultAccount && !state.defaultAccount.available && (
                   <span className="faint" style={{ fontSize: 12.5 }}>
                     {' '}
