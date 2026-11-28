@@ -273,6 +273,7 @@ export function CodexAccountsPanel({
 
   const defaultIsActive =
     !!state?.defaultAccount?.available && (isClaude || state.activeProfileId === null);
+  const activeAccount = state?.accounts.find((account) => account.id === state.activeProfileId);
   const switchStatus = state && (
     <>
       {state.forecast && <SwitchForecast forecast={state.forecast} now={now} />}
@@ -422,18 +423,6 @@ export function CodexAccountsPanel({
         <div className="skeleton" style={{ height: 100 }} />
       ) : (
         <>
-          {!isClaude && (
-            <div className="codex-account-info" role="group" aria-label="Codex account summary">
-              <span>
-                <b>Default</b>:{' '}
-                {state.defaultAccount?.email ??
-                  (state.defaultAccount?.available ? 'Signed in' : 'Not signed in')}
-                {defaultIsActive && <span className="badge badge-done">Active</span>}
-              </span>
-              {!defaultIsActive && <span>Active: {activeLabel}</span>}
-              {switchStatus}
-            </div>
-          )}
           <div className="codex-accounts-toolbar">
             <label
               style={{
@@ -646,7 +635,7 @@ export function CodexAccountsPanel({
                 {state.defaultAccount && (
                   <AccountUsage account={state.defaultAccount} loading={loadingUsage} now={now} />
                 )}
-                {isClaude && switchStatus}
+                {(isClaude || defaultIsActive) && switchStatus}
               </span>
               <span className="actions codex-account-actions">
                 <button
@@ -668,6 +657,17 @@ export function CodexAccountsPanel({
               </span>
             </li>
 
+            {!isClaude && activeAccount && (
+              <li className="codex-account-row">
+                <span className="status-dot green" aria-hidden="true" />
+                <span className="codex-account-info">
+                  <b>Active Codex account</b> <span className="faint">· {activeAccount.name}</span>{' '}
+                  {activeAccount.plan && <span className="badge">{activeAccount.plan}</span>}
+                  <AccountUsage account={activeAccount} loading={loadingUsage} now={now} />
+                  {switchStatus}
+                </span>
+              </li>
+            )}
             {isClaude && state.originalAccount?.available && (
               <li className="codex-account-row">
                 <span className="status-dot" aria-hidden="true" />

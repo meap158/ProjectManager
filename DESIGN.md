@@ -160,9 +160,9 @@ saved profile to its own credential source. Refresh never switches credentials.
 Sessions and runs launched with a saved profile use its own Codex home. Save current CLI login
 transfers the OAuth credentials out of the regular CLI home so it can accept the next sign-in.
 The regular Codex CLI row shows active only when signed in and selected for managed sessions.
-The Codex summary shows Default and Active together when they refer to the same login. It shows
-them separately when a saved profile is active. The summary includes the forecast and countdown.
-Both accounts still appear in the list below.
+When a saved Codex profile is active, an Active Codex account row follows the Default row and
+shows usage, forecast and countdown. The profile also appears in the saved list. When Default
+is active, its row shows the forecast and countdown.
 The countdown explicitly names the next auto-switch check.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and saving the current CLI login. Start retries the pinned conversation after recovery.

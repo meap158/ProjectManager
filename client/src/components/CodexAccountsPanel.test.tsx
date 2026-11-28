@@ -221,7 +221,10 @@ describe('CodexAccountsPanel (PM-164)', () => {
     render(<CodexAccountsPanel onError={vi.fn()} />);
     const row = (await screen.findByText('Default Codex account')).closest('li')!;
     expect(within(row).queryByText('active')).toBeNull();
-    expect(screen.getByText(/Active: Work Pro/)).toBeDefined();
+    const activeRow = screen.getByText('Active Codex account').closest('li')!;
+    expect(row.nextElementSibling).toBe(activeRow);
+    expect(within(activeRow).getByText(/Work Pro/)).toBeDefined();
+    expect(screen.getByText('Work Pro').closest('li')).not.toBe(activeRow);
   });
 
   it('imports a saved auth.json profile and toggles auto-switch', async () => {
@@ -430,11 +433,11 @@ it('ignores a background response captured before switching accounts', async () 
   render(<CodexAccountsPanel onError={vi.fn()} />);
   await waitFor(() => expect(finish).toBeTypeOf('function'), { timeout: 3000 });
   fireEvent.click(await screen.findByRole('button', { name: 'Switch to account Work Pro' }));
-  await screen.findByText(/Active: Work Pro/);
+  await screen.findByText('Active Codex account');
   await act(async () => {
     finish(baseState);
   });
-  expect(screen.getByText(/Active: Work Pro/)).toBeDefined();
+  expect(screen.getByText('Active Codex account')).toBeDefined();
 });
 
 it('shows saved-account eligibility only while automatic switching is enabled', async () => {
