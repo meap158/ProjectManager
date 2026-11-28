@@ -87,7 +87,9 @@ live verification only read non-secret account state and did not switch logins.
 ## Codex saved workspaces (PM-1402)
 
 Codex 0.172.0 revokes the credential already in its home before an interactive login.
-Use a fresh `CODEX_HOME` for each sign-in and import its `auth.json` in Settings. Import
+Save each native CLI login before signing into another account. Saving transfers its OAuth
+credential to a managed home and removes the local capture file without invoking Codex logout.
+Switches launch in the selected profile home and carry the pinned conversation. Import
 renews a uniquely matching workspace and email and clears its cached usage. A personal
 workspace and a Team workspace can share an email address.
 

@@ -97,7 +97,7 @@ describe('CodexAccounts (PM-164)', () => {
     const replacement = team('new-test-token');
     writeFileSync(path.join(reloaded.profile(id).home, 'auth.json'), replacement);
     expect(reloaded.setActive(id).activeProfileId).toBe(id);
-    expect(readFileSync(live, 'utf8')).toBe(replacement);
+    expect(readFileSync(live, 'utf8')).toBe(personal);
   });
 
   it('retries the pinned Codex conversation after a failed start and a revoked login', async () => {
@@ -300,54 +300,31 @@ describe('CodexAccounts (PM-164)', () => {
     expect(statSync(original).mtimeMs).toBeCloseTo(past.getTime(), -2);
   });
 
-  it('switching makes a saved login the default one and keeps the login it replaces (PM-243)', () => {
-    const login = (email: string, token: string, refreshedAt: string) =>
+  it('protects sequential CLI sign-ins by consuming each capture and switching only app profiles', () => {
+    const login = (email: string, token: string) =>
       JSON.stringify({
-        tokens: {
-          id_token: makeJwt({ email }),
-          access_token: token,
-          refresh_token: `r-${token}`,
-          account_id: `acct-${email}`,
-        },
-        last_refresh: refreshedAt,
+        tokens: { id_token: makeJwt({ email }), account_id: email, refresh_token: token },
       });
-    const defaultFile = path.join(defaultCodexHome, 'auth.json');
-    writeFileSync(defaultFile, login('first@example.com', 'first-1', '2026-10-01T00:00:00Z'));
+    const file = path.join(defaultCodexHome, 'auth.json');
     const accounts = new CodexAccounts(tmpDir, db);
-    const second = accounts.importAccount(
-      'Second',
-      login('second@example.com', 'second-1', '2026-10-01T00:00:00Z'),
-    ).accounts[0]!;
-    const rollout = path.join(defaultCodexHome, 'sessions', '2026', '10', '18', 'rollout-a.jsonl');
-    mkdirSync(path.dirname(rollout), { recursive: true });
-    writeFileSync(rollout, '{"type":"session_meta"}\n');
+    writeFileSync(file, login('plus@example.com', 'plus-credential'));
+    const plus = accounts.saveCurrentAccount().activeProfileId!;
+    expect(existsSync(file)).toBe(false);
 
-    // The default login was never saved: switching saves it first, then replaces it.
-    let state = accounts.setActive(second.id);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('second-1');
-    expect(state.activeProfileId).toBe(second.id);
-    expect(accounts.selectedProfile()).toMatchObject({ id: second.id, home: defaultCodexHome });
-    const first = state.accounts.find((a) => a.email === 'first@example.com')!;
-    expect(readFileSync(path.join(accounts.profile(first.id).home, 'auth.json'), 'utf8')).toContain(
-      'first-1',
+    writeFileSync(file, login('team@example.com', 'team-credential'));
+    const team = accounts.saveCurrentAccount().activeProfileId!;
+    expect(existsSync(file)).toBe(false);
+    expect(team).not.toBe(plus);
+
+    accounts.setActive(plus);
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'plus-credential',
     );
-    // Conversations stay where every CLI runs.
-    expect(existsSync(rollout)).toBe(true);
-
-    // Codex refreshed the second login in ~/.codex: switching away writes that back.
-    writeFileSync(defaultFile, login('second@example.com', 'second-2', '2026-10-05T00:00:00Z'));
-    expect(accounts.state().activeProfileId).toBe(second.id);
-    state = accounts.setActive(first.id);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('first-1');
-    expect(state.activeProfileId).toBe(first.id);
-    expect(
-      readFileSync(path.join(accounts.profile(second.id).home, 'auth.json'), 'utf8'),
-    ).toContain('second-2');
-    expect(state.accounts).toHaveLength(2); // No duplicate of a login that was already saved.
-
-    // A manual `codex login` shows as the account in use.
-    writeFileSync(defaultFile, login('second@example.com', 'second-3', '2026-10-06T00:00:00Z'));
-    expect(accounts.state().activeProfileId).toBe(second.id);
+    accounts.setActive(team);
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'team-credential',
+    );
+    expect(existsSync(file)).toBe(false);
   });
 
   it('saves the current default CODEX_HOME login into the managed pool', () => {
@@ -405,17 +382,25 @@ describe('CodexAccounts (PM-164)', () => {
     expect(state.activeProfileId).toBe(team.id);
     expect(state.accounts[1]?.usageStatus).not.toBe('expired');
     accounts.setActive(personal.id);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('personal-token');
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'personal-token',
+    );
     accounts.setActive(team.id);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('renewed-token');
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'renewed-token',
+    );
     const isolated = {
       ...JSON.parse(login('team', 'isolated-token')),
       last_refresh: '2026-11-28T12:00:00Z',
     };
     expect(accounts.importAccount('', JSON.stringify(isolated)).accounts).toHaveLength(2);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('isolated-token');
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'isolated-token',
+    );
     accounts.setActive(personal.id);
-    expect(readFileSync(defaultFile, 'utf8')).toContain('personal-token');
+    expect(readFileSync(path.join(accounts.selectedHome(), 'auth.json'), 'utf8')).toContain(
+      'personal-token',
+    );
   });
 
   it('switches active account, toggles autoSwitch, renames, and removes unused accounts', () => {
@@ -678,14 +663,16 @@ describe('CodexAccounts (PM-164)', () => {
         codexFreshStart?: boolean;
         env?: Record<string, string>;
       };
-      // Like a manual `codex login`: the new login lands in ~/.codex and the CLI resumes the
-      // same conversation there (PM-243). Nothing is copied into the profile folder.
       expect(command.codexFreshStart).toBeUndefined();
-      expect(command.env?.CODEX_HOME).toBe(defaultCodexHome);
+      expect(command.env?.CODEX_HOME).toBe(path.join(tmpDir, 'codex-accounts', accountId));
       expect(JSON.parse(row.resume_json!)).toEqual(['codex', 'resume', resumeId]);
-      expect(readFileSync(path.join(defaultCodexHome, 'auth.json'), 'utf8')).toContain('sk-genzy');
+      expect(readFileSync(path.join(defaultCodexHome, 'auth.json'), 'utf8')).toContain(
+        'sk-default',
+      );
       expect(readFileSync(source, 'utf8')).toContain('"message"');
-      expect(existsSync(path.join(tmpDir, 'codex-accounts', accountId, rel))).toBe(false);
+      expect(readFileSync(path.join(tmpDir, 'codex-accounts', accountId, rel), 'utf8')).toContain(
+        '"message"',
+      );
     } finally {
       await supervisor.shutdown();
     }
@@ -785,7 +772,9 @@ describe('CodexAccounts (PM-164)', () => {
           ).lastInsertRowid,
       );
       expect(supervisor.setActiveCodexAccount(accountId).activeProfileId).toBe(accountId);
-      expect(readFileSync(path.join(defaultCodexHome, 'auth.json'), 'utf8')).toContain('sk-genzy');
+      expect(readFileSync(path.join(defaultCodexHome, 'auth.json'), 'utf8')).toContain(
+        'sk-default',
+      );
       // Left exactly as it was, so a restart cannot lose its conversation.
       const row = db
         .prepare('SELECT command_json, status FROM agent_sessions WHERE id = ?')
@@ -880,7 +869,9 @@ describe('CodexAccounts (PM-164)', () => {
             : '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b13',
         ]);
         expect(session.command.codexAccountId).toBe(accountId);
-        expect(session.command.env?.CODEX_HOME).toBe(defaultCodexHome);
+        expect(session.command.env?.CODEX_HOME).toBe(
+          path.join(tmpDir, 'codex-accounts', accountId),
+        );
       }
       expect(supervisor.codexAccountsState().activeProfileId).toBe(accountId);
       expect(supervisor.getSession(second)?.codexAccountId).toBe(accountId);
@@ -888,7 +879,7 @@ describe('CodexAccounts (PM-164)', () => {
       await supervisor.shutdown();
     }
   });
-  it('reads the active login usage from ~/.codex, never from its stale saved copy (PM-243)', async () => {
+  it('reads the selected saved login from its own credential home', async () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const saved = accounts.importAccount(
       'Usage test',
@@ -901,11 +892,12 @@ describe('CodexAccounts (PM-164)', () => {
       visited.push(home);
       return { status: 'expired', limits: null, checkedAt: new Date().toISOString() };
     });
-    expect(visited).toEqual([defaultCodexHome]);
+    expect(visited).toEqual([accounts.profile(id).home]);
     expect(state.activeProfileId).toBe(id);
     expect(state.accounts[0]?.usageStatus).toBe('expired');
     expect(state.accounts[0]?.limits).toBeNull();
-    expect(readFileSync(path.join(defaultCodexHome, 'auth.json'), 'utf8')).toContain(
+    expect(existsSync(path.join(defaultCodexHome, 'auth.json'))).toBe(false);
+    expect(readFileSync(path.join(accounts.profile(id).home, 'auth.json'), 'utf8')).toContain(
       'fake-test-key',
     );
   });
@@ -935,14 +927,13 @@ describe('CodexAccounts (PM-164)', () => {
       );
     expect(used()).toEqual({ A: 100, B: 10 });
     accounts.setActive(b.id);
-    // B now lives in ~/.codex: it shows its own 10%, not A's 100% left on the folder.
     expect(used()).toEqual({ A: 100, B: 10 });
-    expect(accounts.state().defaultAccount.limits?.windows[0]?.usedPercent).toBe(10);
+    expect(accounts.state().defaultAccount.limits?.windows[0]?.usedPercent).toBe(100);
     accounts.setActive(a.id);
     expect(used()).toEqual({ A: 100, B: 10 });
   });
 
-  it('discards usage finishing after a default account switch and ignores shared rollout quota', async () => {
+  it('keeps in-flight quota attributed to its credential home after switching', async () => {
     const login = (email: string) =>
       JSON.stringify({ tokens: { id_token: makeJwt({ email }), access_token: email } });
     writeFileSync(path.join(defaultCodexHome, 'auth.json'), login('a@example.com'));
@@ -977,7 +968,7 @@ describe('CodexAccounts (PM-164)', () => {
     writeRolloutWithRateLimit(defaultCodexHome, 100, Math.floor(Date.now() / 1000) + 3600);
     release();
     await refresh;
-    expect(accounts.state().defaultAccount.limits).toBeNull();
+    expect(accounts.state().defaultAccount.limits?.windows[0]?.usedPercent).toBe(100);
     await accounts.refreshUsage(async () => ({
       status: 'fresh',
       checkedAt: new Date().toISOString(),
@@ -1047,7 +1038,7 @@ describe('CodexAccounts (PM-164)', () => {
     expect(state.defaultAccount.limits?.windows[0]?.usedPercent).toBe(20);
   });
 
-  it('individual refresh of the active profile reads only its canonical default credential', async () => {
+  it('individual refresh of the active profile reads its own credential', async () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const a = accounts.importAccount('A', JSON.stringify({ OPENAI_API_KEY: 'test-a' }))
       .accounts[0]!;
@@ -1060,7 +1051,7 @@ describe('CodexAccounts (PM-164)', () => {
     }));
     await accounts.refreshAccountUsage(a.id, reader);
     expect(reader.mock.calls).toHaveLength(1);
-    expect(reader).toHaveBeenCalledWith(defaultCodexHome);
+    expect(reader).toHaveBeenCalledWith(accounts.profile(a.id).home);
   });
 
   it('requires verified exhaustion and ranks fresh candidates by 5-hour quota first', async () => {

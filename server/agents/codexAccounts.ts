@@ -133,9 +133,6 @@ export class CodexAccounts {
       if (identity && !firstByIdentity.has(identity)) firstByIdentity.set(identity, home);
       sources.set(home, (identity && firstByIdentity.get(identity)) || home);
     }
-    // Prefer the live access token because Codex may have renewed it since the last save.
-    const inUse = this.defaultMatch();
-    if (inUse && sources.has(this.home(inUse))) sources.set(this.home(inUse), this.defaultHome());
     return sources;
   }
 
@@ -274,9 +271,8 @@ export class CodexAccounts {
 
   state(now = Date.now()): CodexAccountsState {
     const registry = this.readRegistry();
-    // The account in use is whichever saved login ~/.codex/auth.json holds (also after a manual
-    // `codex login`), not a remembered choice.
-    const activeProfileId = this.defaultMatch();
+    const selected = this.selectedId();
+    const activeProfileId = selected === 'default' ? null : selected;
     const autoSwitch = getSetting<boolean>(this.db, AUTO_SWITCH_KEY) ?? true;
     const defHome = this.defaultHome();
     const defAuthFile = path.join(defHome, 'auth.json');
@@ -340,7 +336,17 @@ export class CodexAccounts {
     const normalized = id === 'default' ? null : id;
     if (normalized !== null && !this.account(normalized))
       throw new CodexAccountError(404, 'Codex account not found');
-    if (normalized !== null) this.makeDefault(normalized);
+    if (normalized !== null) {
+      const home = this.home(normalized);
+      if (!existsSync(path.join(home, 'auth.json')))
+        throw new CodexAccountError(
+          404,
+          'This saved login has no auth.json; save or import it again',
+        );
+      const fingerprint = this.refreshFingerprint(home);
+      if (fingerprint && (getSetting<string[]>(this.db, REJECTED_KEY) ?? []).includes(fingerprint))
+        throw new CodexAccountError(409, CODEX_REAUTH_MESSAGE);
+    }
     setSetting(this.db, ACTIVE_KEY, normalized);
     const registryFile = path.join(this.dataDir, REGISTRY);
     if (existsSync(registryFile) || normalized !== null) {
@@ -348,50 +354,6 @@ export class CodexAccounts {
       this.writeRegistry({ ...registry, activeProfileId: normalized });
     }
     return this.state();
-  }
-
-  private makeDefault(id: string): void {
-    const source = path.join(this.home(id), 'auth.json');
-    if (!existsSync(source))
-      throw new CodexAccountError(
-        404,
-        'This saved login has no auth.json; save or import it again',
-      );
-    const defaultHome = this.defaultHome();
-    const defaultFile = path.join(defaultHome, 'auth.json');
-    const current = this.defaultMatch();
-    const keepLive = current === id && this.lastRefresh(defaultFile) >= this.lastRefresh(source);
-    const fingerprint = this.refreshFingerprint(keepLive ? defaultHome : this.home(id));
-    if (fingerprint && (getSetting<string[]>(this.db, REJECTED_KEY) ?? []).includes(fingerprint))
-      throw new CodexAccountError(409, CODEX_REAUTH_MESSAGE);
-    if (keepLive) return;
-    this.credentialRevision++;
-    const leavingUsage = this.knownUsage(defaultHome);
-    const arrivingUsage = this.knownUsage(this.home(id));
-    let leaving = current;
-    if (existsSync(defaultFile)) {
-      if (current) {
-        const saved = path.join(this.home(current), 'auth.json');
-        if (this.lastRefresh(defaultFile) >= this.lastRefresh(saved))
-          this.writePrivate(saved, readFileSync(defaultFile, 'utf8'));
-      } else {
-        const email = this.readAuthMeta(defaultFile).email;
-        const state = this.importAccount(
-          email ?? 'Earlier default login',
-          readFileSync(defaultFile, 'utf8'),
-        );
-        leaving = state.accounts.at(-1)?.id ?? null;
-      }
-    }
-    mkdirSync(defaultHome, { recursive: true, mode: 0o700 });
-    this.writePrivate(defaultFile, readFileSync(source, 'utf8'));
-    // Usage is cached per folder: ~/.codex's reading belongs to the login leaving it, and the
-    // arriving login brings its own last reading. Otherwise the account just switched to showed
-    // the previous account's usage until the next refresh.
-    if (leaving && leavingUsage) this.usage.set(this.home(leaving), leavingUsage);
-    if (arrivingUsage) this.usage.set(defaultHome, arrivingUsage);
-    else this.usage.delete(defaultHome);
-    this.saveUsage();
   }
 
   /** The saved profile holding the login in ~/.codex/auth.json. */
@@ -441,18 +403,6 @@ export class CodexAccounts {
     const account = typeof workspace === 'string' ? workspace : null;
     const email = extractCodexAuthMeta(auth, raw).email?.toLowerCase() ?? null;
     return account || email ? { account, email } : null;
-  }
-
-  /** When Codex last refreshed this login's tokens (0 when unknown). */
-  private lastRefresh(file: string): number {
-    try {
-      const value = (JSON.parse(readFileSync(file, 'utf8')) as { last_refresh?: unknown })
-        .last_refresh;
-      const time = typeof value === 'string' ? Date.parse(value) : NaN;
-      return Number.isFinite(time) ? time : 0;
-    } catch {
-      return 0;
-    }
   }
 
   setAutoSwitchEligible(id: string, eligible: boolean): CodexAccountsState {
@@ -515,18 +465,10 @@ export class CodexAccounts {
       if (matches.length === 1) {
         const id = matches[0]!.id;
         const home = this.home(id);
-        const active = this.defaultMatch() === id;
         this.writePrivate(path.join(home, 'auth.json'), `${JSON.stringify(auth)}\n`);
         this.credentialRevision++;
         this.usage.delete(home);
-        if (active) this.usage.delete(this.defaultHome());
         this.saveUsage();
-        if (
-          active &&
-          this.lastRefresh(path.join(home, 'auth.json')) >
-            this.lastRefresh(path.join(this.defaultHome(), 'auth.json'))
-        )
-          this.makeDefault(id);
         return this.state();
       }
     }
@@ -580,11 +522,24 @@ export class CodexAccounts {
         this.usage.delete(this.defaultHome());
         this.saveUsage();
       }
-      return this.state();
+      return this.finishCapture(authFile, raw, existing);
     }
-    // The login stays in ~/.codex, where every Codex CLI runs (PM-243); the copy is what a later
-    // switch back restores. Don't run `codex logout` there: it would revoke the saved copy too.
-    return this.importAccount(name.trim() || meta.email || 'Default login copy', raw);
+    this.importAccount(name.trim() || meta.email || 'Default login copy', raw);
+    const id = this.defaultMatch();
+    return id ? this.finishCapture(authFile, raw, id) : this.state();
+  }
+
+  private finishCapture(file: string, raw: string, id: string): CodexAccountsState {
+    this.setActive(id);
+    // Hand off OAuth credentials without asking Codex to revoke them. Check that another
+    // login did not replace the capture file while it was being saved.
+    if (this.refreshFingerprint(this.defaultHome()) && readFileSync(file, 'utf8') === raw) {
+      rmSync(file);
+      this.usage.delete(this.defaultHome());
+      this.credentialRevision++;
+      this.saveUsage();
+    }
+    return this.state();
   }
 
   renameAccount(id: string, name: string): CodexAccountsState {
@@ -629,14 +584,15 @@ export class CodexAccounts {
 
   /** Where Codex CLIs run (never a saved profile's stored copy: its token may be stale). */
   selectedHome(): string {
-    return this.runHome();
+    return this.selectedProfile().home;
   }
 
   selectedId(): string {
-    return this.defaultMatch() ?? 'default';
+    const id = getSetting<string>(this.db, ACTIVE_KEY);
+    return id && this.account(id) ? id : 'default';
   }
 
-  /** A login and the folder its credentials are stored in (CLIs run in `runHome()`). */
+  /** A login and its credential and session home. */
   profile(id: string): { id: string; name: string; home: string } {
     if (id === 'default') return { id, name: 'Default Codex account', home: this.defaultHome() };
     const account = this.account(id);
@@ -646,18 +602,14 @@ export class CodexAccounts {
     return { id: account.id, name: account.name, home };
   }
 
-  /**
-   * Where every Codex CLI runs: the default CODEX_HOME, whatever the login (PM-243). Switching
-   * copies a saved login into it (`setActive`), so conversations stay in one folder and resume
-   * natively, exactly as after a manual `codex login`.
-   */
+  /** Regular CLI home and the location of legacy sessions. */
   runHome(): string {
     return this.defaultHome();
   }
 
   /** The login in use, with the folder CLIs run in. */
   selectedProfile(): { id: string; name: string; home: string } {
-    return { ...this.profile(this.selectedId()), home: this.runHome() };
+    return this.profile(this.selectedId());
   }
 
   homeForKey(key: string): string | null {
@@ -692,10 +644,10 @@ export class CodexAccounts {
     limitShown = false,
   ): { id: string; name: string; home: string } | null {
     // A manual switch during an awaited refresh invalidates the caller's original selection.
-    if ((currentKey ?? 'default') !== (this.defaultMatch() ?? 'default')) return null;
+    if ((currentKey ?? 'default') !== this.selectedId()) return null;
     // "Default" is just the login in use; once it is a saved profile, rotate over profiles only.
     const accounts = [
-      ...(this.defaultMatch()
+      ...(this.selectedId() !== 'default'
         ? []
         : [{ id: 'default', name: 'Default Codex account', home: this.defaultHome() }]),
       ...this.readRegistry()
@@ -874,13 +826,19 @@ export class CodexAccounts {
       if (toHome !== this.defaultHome()) this.syncConfigToml(toHome);
       const dest = path.join(toHome, path.relative(fromHome, source));
       mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
-      // The target already holds at least this much of the conversation (a copy never outgrows
-      // its original): leave it. Otherwise switching a session back to Default would overwrite
-      // the original rollout in the default home with this profile's filtered copy.
-      if (existsSync(dest) && statSync(dest).size >= statSync(source).size) return true;
+      const origin = statSync(source);
+      // Filtered rollouts can be shorter even after accepting new turns.
+      if (existsSync(dest)) {
+        const target = statSync(dest);
+        const known = this.copyState()[normalPath(dest)];
+        const sourceGrew =
+          known?.source === normalPath(source) &&
+          known.destSize === target.size &&
+          known.offset < origin.size;
+        if (!sourceGrew && target.mtimeMs >= origin.mtimeMs) return true;
+      }
       this.filteredCopy(source, dest);
       // A copy is dated like its original, so it never looks newer than the thing it came from.
-      const origin = statSync(source);
       utimesSync(dest, origin.atime, origin.mtime);
       return true;
     } catch {

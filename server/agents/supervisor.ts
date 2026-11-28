@@ -650,7 +650,9 @@ export class AgentSupervisor {
   }
 
   saveCurrentCodexAccount(name?: string): CodexAccountsState {
-    return this.withCodexAccounts((accounts) => accounts.saveCurrentAccount(name));
+    const state = this.withCodexAccounts((accounts) => accounts.saveCurrentAccount(name));
+    if (state.activeProfileId) this.applyCodexAccountToSessions(state.activeProfileId);
+    return state;
   }
 
   renameCodexAccount(id: string, name: string): CodexAccountsState {
@@ -735,7 +737,9 @@ export class AgentSupervisor {
       if (options.activeOnly && (row.status !== 'running' || row.desired_state !== 'running'))
         continue;
       const storedKey = this.storedCodexProfile(row)?.id ?? null;
-      if (storedKey === targetKey) continue;
+      const stored = JSON.parse(row.command_json) as { env?: Record<string, string> };
+      const targetHome = this.withCodexAccounts((accounts) => accounts.homeForKey(targetKey));
+      if (storedKey === targetKey && stored.env?.CODEX_HOME === targetHome) continue;
       if (storedKey === null && targetKey === 'default') continue;
       const willRestart =
         this.live.has(`session:${row.id}`) ||
@@ -851,8 +855,8 @@ export class AgentSupervisor {
     // The login stored on this session, not the Settings selection. Reading the selection after
     // setActive would look like the session was already there, and `codex resume` would keep going.
     const previous = this.storedCodexProfile(row);
-    // Every login runs in the default CODEX_HOME; switching changes the auth.json there (PM-243).
-    const runHome = this.withCodexAccounts((a) => a.runHome());
+    // Saved logins run in their own credential homes.
+    const runHome = target.home;
     const willRestart =
       this.live.has(`session:${id}`) || row.desired_state === 'running' || row.status === 'running';
     const parsed = JSON.parse(row.command_json) as {
@@ -861,8 +865,8 @@ export class AgentSupervisor {
       codexAccountId?: string;
       codexFreshStart?: boolean;
     };
-    // Where the CLI ran: sessions from before PM-243 may still sit in a saved profile's folder.
-    const fromHome = parsed.env?.CODEX_HOME ?? runHome;
+    // Older sessions may still live in the regular CLI home.
+    const fromHome = parsed.env?.CODEX_HOME ?? this.withCodexAccounts((a) => a.runHome());
     const movedHome = path.resolve(fromHome) !== path.resolve(runHome);
     const switchedAccount = (previous?.id ?? 'default') !== target.id || movedHome;
     const nextEnv = { ...(parsed.env ?? {}), CODEX_HOME: runHome };
@@ -2876,6 +2880,14 @@ export class AgentSupervisor {
       const env = { ...gitEnv, ...storedEnv };
       // An account change never changes the conversation target.
       let resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
+      if (isRelaunch && codexProfile && this.codexAccounts && command[0] === 'codex') {
+        const fromHome = parsedCmd.env?.CODEX_HOME ?? this.codexAccounts.runHome();
+        if (path.resolve(fromHome) !== path.resolve(codexProfile.home)) {
+          const id = this.carryCodexConversation(row, fromHome, codexProfile.home);
+          if (!id) throw new AgentError(409, 'Cannot move the exact saved Codex conversation.');
+          resume = this.saveResume(row.id, [command[0], 'resume', id]);
+        }
+      }
       const launch = command;
       const note = (text: string) =>
         this.outputFor(key, row.log_path).append(`
@@ -3027,6 +3039,15 @@ export class AgentSupervisor {
       connection.command = permitted.command;
       connection.env = permitted.env;
       const argv = withCodexCredentialStore(connection.command, codexProfile?.id);
+      const recordCodexHome = () => {
+        if (codexProfile)
+          this.db
+            .prepare('UPDATE agent_sessions SET command_json = ? WHERE id = ?')
+            .run(
+              JSON.stringify({ ...parsedCmd, env: storedEnv, codexAccountId: codexProfile.id }),
+              row.id,
+            );
+      };
       const log = this.outputFor(key, row.log_path);
       if (autoMissing)
         log.append(
@@ -3076,6 +3097,7 @@ export class AgentSupervisor {
           })) as HostSessionInfo;
           // Shutting down meanwhile: leave it running in the host; the next boot re-attaches.
           if (this.closed) return;
+          recordCodexHome();
           this.db
             .prepare('UPDATE agent_sessions SET started_at = ? WHERE id = ?')
             .run(now(), row.id);
@@ -3110,6 +3132,7 @@ export class AgentSupervisor {
         return;
       }
       if (!isRelaunch) log.append(`$ ${argv.join(' ')}\r\n(cd ${row.cwd})\r\n`);
+      recordCodexHome();
 
       const live: LiveProc = { proc, log, stoppedByUser: false, kind: 'session', id: row.id };
       this.live.set(key, live);
@@ -3494,10 +3517,12 @@ export class AgentSupervisor {
     ) {
       return true;
     }
-    const windows =
-      codexHome === this.codexAccounts?.runHome()
-        ? (this.codexAccounts?.state().defaultAccount?.limits?.windows ?? [])
-        : [];
+    const accounts = this.codexAccounts;
+    const state = codexHome && accounts ? accounts.state() : null;
+    const key = accounts?.keyForHome(codexHome);
+    const usage =
+      key === 'default' ? state?.defaultAccount : state?.accounts.find((a) => a.id === key);
+    const windows = usage?.limits?.windows ?? [];
     return allowanceReset(tail, windows, Date.now()) !== null;
   }
 

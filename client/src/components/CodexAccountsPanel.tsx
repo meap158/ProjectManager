@@ -354,7 +354,7 @@ export function CodexAccountsPanel({
             {isClaude &&
               ' The default row is the live login. An original login preserved before switching has its own restore action.'}
             {!isClaude &&
-              ' Signing in again in the same Codex home can revoke the previous saved login.'}
+              ' Saving moves the sign-in into ProjectManager and signs the regular CLI out locally. Save each login before signing into the next account.'}
             {!isClaude && ' Switching keeps each session’s conversation going.'}
           </p>
         </div>

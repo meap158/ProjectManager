@@ -156,8 +156,9 @@ slide into place (`lib/reorderMotion.ts`, 180 ms FLIP), the dropped row settles 
 skipped under prefers-reduced-motion (PM-529);
 order persists per provider in this
 browser, with Default pinned first. Codex accounts offer individual usage refresh, resolving the
-active saved copy to the default login's credential source. Refresh never switches credentials.
-Sessions and runs launched with a saved profile read the installed login from `auth.json`.
+saved profile to its own credential source. Refresh never switches credentials.
+Sessions and runs launched with a saved profile use its own Codex home. Save current CLI login
+transfers the OAuth credentials out of the regular CLI home so it can accept the next sign-in.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and saving the current CLI login. Start retries the pinned conversation after recovery.
 Switching to a saved credential already rejected at startup shows the same recovery steps.
