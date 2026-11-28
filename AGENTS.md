@@ -233,6 +233,8 @@ anything.
   so the CLI's credential-store preference cannot select a keyring login. A rejected refresh token stops automatic retries and leaves
   the target pinned. Codex switch and rotation skip the rejected saved refresh credential by
   fingerprint. A fresh sign-in can replace it. Explicit Start and Restart can retry the target.
+  Each new OAuth login must use an empty Codex home. Codex revokes the previous login in the
+  home it signs into. Import replaces a uniquely matching workspace and email.
   Claude carries a
   session mode only under auto or CLI default. OpenCode merges the selected level's rules
   into its existing configuration.

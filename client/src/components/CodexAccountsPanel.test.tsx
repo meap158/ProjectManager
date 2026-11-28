@@ -343,7 +343,7 @@ it('refreshes account usage without switching accounts and displays expired logi
   });
   render(<CodexAccountsPanel onError={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Refresh usage' }));
-  expect(await screen.findByText(/^Signed out: run codex login/)).toBeDefined();
+  expect(await screen.findByText(/^Usage credentials expired/)).toBeDefined();
   expect(api.setActiveCodexAccount).not.toHaveBeenCalled();
 });
 
@@ -416,6 +416,7 @@ it('ignores a background response captured before switching accounts', async () 
     activeProfileId: baseState.accounts[0]!.id,
   });
   render(<CodexAccountsPanel onError={vi.fn()} />);
+  await waitFor(() => expect(finish).toBeTypeOf('function'), { timeout: 3000 });
   fireEvent.click(await screen.findByRole('button', { name: 'Switch to account Work Pro' }));
   await screen.findByText('active: Work Pro');
   await act(async () => {

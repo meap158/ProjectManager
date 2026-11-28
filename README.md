@@ -92,9 +92,9 @@ shows a notice you can dismiss.
 session starts or relaunches, including when it resumes after an account switch.
 On Codex versions that support it, resuming uses a dedicated app server so the session reads
 the current login. Managed Codex launches use the saved profile installed in `auth.json`.
-If Codex rejects a revoked login, sign in to the intended workspace with
-`codex login`, select **Save current CLI login** in the Codex Accounts drawer, then use
-**Start** to resume the same conversation.
+To add or renew each Codex login, follow the Accounts drawer instructions to sign in in a
+fresh `CODEX_HOME` and import its `auth.json`. Signing in again in the shared home can revoke
+the previous saved login. After switching to the renewed profile, use **Start** to resume.
 ProjectManager skips saved credentials that Codex has already rejected during startup.
 
 </td>

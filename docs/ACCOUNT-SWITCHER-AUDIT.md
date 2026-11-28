@@ -86,10 +86,10 @@ live verification only read non-secret account state and did not switch logins.
 
 ## Codex saved workspaces (PM-1402)
 
-When Codex rejects a saved login, sign in to the intended workspace with `codex login`,
-then use **Save current CLI login** in Settings. Saving replaces the old credentials for
-the matching workspace and login and clears its cached usage so the next check uses the
-new sign-in. A personal workspace and a Team workspace can share an email address.
+Codex 0.172.0 revokes the credential already in its home before an interactive login.
+Use a fresh `CODEX_HOME` for each sign-in and import its `auth.json` in Settings. Import
+renews a uniquely matching workspace and email and clears its cached usage. A personal
+workspace and a Team workspace can share an email address.
 
 Codex quota checks use the existing access token and workspace ID against the ChatGPT
 usage endpoint. They never start Codex or redeem a refresh token. Codex itself renews

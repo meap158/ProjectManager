@@ -91,7 +91,7 @@ describe('CodexAccounts (PM-164)', () => {
     writeFileSync(live, personal);
 
     const reloaded = new CodexAccounts(tmpDir, db);
-    expect(() => reloaded.setActive(id)).toThrow('Save current CLI login');
+    expect(() => reloaded.setActive(id)).toThrow('separate Codex home');
     expect(readFileSync(live, 'utf8')).toBe(personal);
 
     const replacement = team('new-test-token');
@@ -149,7 +149,7 @@ describe('CodexAccounts (PM-164)', () => {
       writeFileSync(mode, 'revoked');
       await supervisor.startSession(id);
       await vi.waitFor(
-        () => expect(supervisor.getSession(id)?.restartError).toContain('Save current CLI login'),
+        () => expect(supervisor.getSession(id)?.restartError).toContain('separate Codex home'),
         { timeout: 5000 },
       );
       expect(supervisor.getSession(id)?.status).toBe('dead');
@@ -405,6 +405,14 @@ describe('CodexAccounts (PM-164)', () => {
     expect(readFileSync(defaultFile, 'utf8')).toContain('personal-token');
     accounts.setActive(team.id);
     expect(readFileSync(defaultFile, 'utf8')).toContain('renewed-token');
+    const isolated = {
+      ...JSON.parse(login('team', 'isolated-token')),
+      last_refresh: '2026-11-28T12:00:00Z',
+    };
+    expect(accounts.importAccount('', JSON.stringify(isolated)).accounts).toHaveLength(2);
+    expect(readFileSync(defaultFile, 'utf8')).toContain('isolated-token');
+    accounts.setActive(personal.id);
+    expect(readFileSync(defaultFile, 'utf8')).toContain('personal-token');
   });
 
   it('switches active account, toggles autoSwitch, renames, and removes unused accounts', () => {

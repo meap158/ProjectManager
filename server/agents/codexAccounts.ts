@@ -39,7 +39,7 @@ const AUTO_SWITCH_KEY = 'codex-accounts-auto-switch';
 const USAGE_KEY = 'codex-accounts-usage-identity-v2';
 const REJECTED_KEY = 'codex-rejected-refresh-fingerprints';
 export const CODEX_REAUTH_MESSAGE =
-  'Codex could not renew this login. Sign in to the intended workspace with codex login, use Save current CLI login in Settings > Agent CLIs > Codex > Accounts, then start the session again.';
+  'Codex could not renew this login. In Settings > Agent CLIs > Codex > Accounts, follow the add-account instructions to sign in in a separate Codex home and import the new auth.json. Then start the session again.';
 /** Opening the accounts panel re-reads usage older than this, in the background. */
 export const USAGE_MAX_AGE_MS = ACCOUNT_USAGE_MAX_AGE_MS;
 
@@ -360,10 +360,11 @@ export class CodexAccounts {
     const defaultHome = this.defaultHome();
     const defaultFile = path.join(defaultHome, 'auth.json');
     const current = this.defaultMatch();
-    const fingerprint = this.refreshFingerprint(current === id ? defaultHome : this.home(id));
+    const keepLive = current === id && this.lastRefresh(defaultFile) >= this.lastRefresh(source);
+    const fingerprint = this.refreshFingerprint(keepLive ? defaultHome : this.home(id));
     if (fingerprint && (getSetting<string[]>(this.db, REJECTED_KEY) ?? []).includes(fingerprint))
       throw new CodexAccountError(409, CODEX_REAUTH_MESSAGE);
-    if (current === id) return; // Already the default login.
+    if (keepLive) return;
     this.credentialRevision++;
     const leavingUsage = this.knownUsage(defaultHome);
     const arrivingUsage = this.knownUsage(this.home(id));
@@ -423,19 +424,23 @@ export class CodexAccounts {
     if (!existsSync(file)) return null;
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-      const auth = normalizeCodexAuth(raw);
-      if (!auth) return null;
-      const tokens = (auth.tokens ?? {}) as Record<string, unknown>;
-      const claims = typeof tokens.id_token === 'string' ? decodeJwtPayload(tokens.id_token) : null;
-      const authClaim = claims?.['https://api.openai.com/auth'] as
-        Record<string, unknown> | undefined;
-      const workspace = tokens.account_id || authClaim?.chatgpt_account_id;
-      const account = typeof workspace === 'string' ? workspace : null;
-      const email = extractCodexAuthMeta(auth, raw).email?.toLowerCase() ?? null;
-      return account || email ? { account, email } : null;
+      return this.authIdentity(raw);
     } catch {
       return null;
     }
+  }
+
+  private authIdentity(raw: unknown) {
+    const auth = normalizeCodexAuth(raw);
+    if (!auth) return null;
+    const tokens = (auth.tokens ?? {}) as Record<string, unknown>;
+    const claims = typeof tokens.id_token === 'string' ? decodeJwtPayload(tokens.id_token) : null;
+    const authClaim = claims?.['https://api.openai.com/auth'] as
+      Record<string, unknown> | undefined;
+    const workspace = tokens.account_id || authClaim?.chatgpt_account_id;
+    const account = typeof workspace === 'string' ? workspace : null;
+    const email = extractCodexAuthMeta(auth, raw).email?.toLowerCase() ?? null;
+    return account || email ? { account, email } : null;
   }
 
   /** When Codex last refreshed this login's tokens (0 when unknown). */
@@ -501,6 +506,30 @@ export class CodexAccounts {
       throw new CodexAccountError(400, 'The selected JSON does not contain Codex credentials');
 
     const meta = extractCodexAuthMeta(auth, parsed);
+    const identity = this.authIdentity(parsed);
+    if (identity?.account && identity.email) {
+      const matches = this.readRegistry().accounts.filter((account) => {
+        const saved = this.loginIdentity(path.join(this.home(account.id), 'auth.json'));
+        return saved?.account === identity.account && saved?.email === identity.email;
+      });
+      if (matches.length === 1) {
+        const id = matches[0]!.id;
+        const home = this.home(id);
+        const active = this.defaultMatch() === id;
+        this.writePrivate(path.join(home, 'auth.json'), `${JSON.stringify(auth)}\n`);
+        this.credentialRevision++;
+        this.usage.delete(home);
+        if (active) this.usage.delete(this.defaultHome());
+        this.saveUsage();
+        if (
+          active &&
+          this.lastRefresh(path.join(home, 'auth.json')) >
+            this.lastRefresh(path.join(this.defaultHome(), 'auth.json'))
+        )
+          this.makeDefault(id);
+        return this.state();
+      }
+    }
     const fallbackName = name.trim() || meta.email || '';
     const cleanName = this.cleanName(fallbackName);
 

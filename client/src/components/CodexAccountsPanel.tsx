@@ -324,22 +324,43 @@ export function CodexAccountsPanel({
       >
         <div className="dialog-body">
           <h2>Add a {cliTitle} account</h2>
-          <ol style={{ paddingLeft: 18, margin: '0 0 8px' }}>
-            <li>
-              In a terminal, run <code>{isClaude ? 'claude' : 'codex login'}</code>
-              {isClaude && ' and type /login'} and sign in.
-            </li>
-            <li>
-              Back here, click <strong>Save current CLI login</strong>.
-            </li>
-            <li>Repeat for each account, then use Switch to account.</li>
-          </ol>
+          {isClaude ? (
+            <ol style={{ paddingLeft: 18, margin: '0 0 8px' }}>
+              <li>
+                In a terminal, run <code>{isClaude ? 'claude' : 'codex login'}</code>
+                {isClaude && ' and type /login'} and sign in.
+              </li>
+              <li>
+                Back here, click <strong>Save current CLI login</strong>.
+              </li>
+              <li>Repeat for each account, then use Switch to account.</li>
+            </ol>
+          ) : (
+            <ol style={{ paddingLeft: 18, margin: '0 0 8px' }}>
+              <li>
+                Open a new PowerShell window and run these commands to give this sign-in its own
+                Codex home.
+              </li>
+              <li>
+                <pre style={{ whiteSpace: 'pre-wrap' }}>
+                  {
+                    '$env:CODEX_HOME = Join-Path $env:LOCALAPPDATA ("CodexLogin-" + [guid]::NewGuid())\ncodex -c cli_auth_credentials_store=file login\nJoin-Path $env:CODEX_HOME auth.json'
+                  }
+                </pre>
+              </li>
+              <li>
+                Sign in to the intended workspace, then use <strong>Import auth.json</strong> with
+                the printed path. Close that terminal when done.
+              </li>
+            </ol>
+          )}
           <p style={{ margin: 0 }}>
             Default login: <code>{credFile}</code>. Saved profiles are{' '}
             <code>{importFileLabel}</code> copies.
             {isClaude &&
               ' The default row is the live login. An original login preserved before switching has its own restore action.'}
-            {!isClaude && ' Never run codex logout: it revokes the token on OpenAI’s server.'}
+            {!isClaude &&
+              ' A new login in the default home can revoke the credential you already saved. Use a separate home for each sign-in.'}
             {!isClaude && ' Switching keeps each session’s conversation going.'}
           </p>
         </div>
@@ -917,7 +938,7 @@ function usageLabel(
         ? `Usage checked ${formatRelative(checkedAt)}`
         : 'Last reported usage (may be out of date)';
     case 'expired':
-      return 'Signed out: run codex login with this account, then save the login again';
+      return 'Usage credentials expired. If Codex cannot renew them, follow the add-account instructions to sign in again.';
     case 'unavailable':
       return 'Usage unavailable; try refreshing later';
     case 'unsupported':
