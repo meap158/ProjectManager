@@ -165,7 +165,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
       [...document.querySelectorAll('.codex-accounts-list > li .codex-account-info b')].map(
         (el) => el.textContent,
       );
-    expect(names()).toEqual(['Regular Codex CLI', 'Personal', 'Work Pro']);
+    expect(names()).toEqual(['Default Codex account', 'Personal', 'Work Pro']);
     // The move is announced, and the moved row settles with a highlight (PM-529).
     expect(screen.getByText('Moved Personal to position 1 of 2')).toBeTruthy();
     expect(
@@ -180,7 +180,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     vi.mocked(api.getCodexAccounts).mockResolvedValue(reordered);
     render(<CodexAccountsPanel onError={vi.fn()} />);
     await screen.findByText('Personal');
-    expect(names()).toEqual(['Regular Codex CLI', 'Personal', 'Work Pro']);
+    expect(names()).toEqual(['Default Codex account', 'Personal', 'Work Pro']);
   });
   it('explains how auto-switch picks an account', async () => {
     HTMLDialogElement.prototype.showModal = vi.fn();
@@ -201,7 +201,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     const onError = vi.fn();
     render(<CodexAccountsPanel onError={onError} />);
 
-    expect(await screen.findByText('Regular Codex CLI')).toBeDefined();
+    expect(await screen.findByText('Default Codex account')).toBeDefined();
     expect(screen.getByText('Work Pro')).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to account Work Pro' }));
@@ -219,9 +219,9 @@ describe('CodexAccountsPanel (PM-164)', () => {
       defaultAccount: { available: false },
     });
     render(<CodexAccountsPanel onError={vi.fn()} />);
-    const row = (await screen.findByText('Regular Codex CLI')).closest('li')!;
+    const row = (await screen.findByText('Default Codex account')).closest('li')!;
     expect(within(row).queryByText('active')).toBeNull();
-    expect(screen.getByText('ProjectManager uses: Work Pro')).toBeDefined();
+    expect(screen.getByText(/Active: Work Pro/)).toBeDefined();
   });
 
   it('imports a saved auth.json profile and toggles auto-switch', async () => {
@@ -241,7 +241,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
 
     const onError = vi.fn();
     render(<CodexAccountsPanel onError={onError} />);
-    await screen.findByText('Regular Codex CLI');
+    await screen.findByText('Default Codex account');
 
     fireEvent.click(
       screen.getByRole('checkbox', {
@@ -312,7 +312,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     expect(codexExpandBtn.getAttribute('aria-expanded')).toBe('true');
 
     const codexRegion = await within(cliSection).findByRole('region', { name: 'Codex accounts' });
-    expect(await within(codexRegion).findByText('Regular Codex CLI')).toBeDefined();
+    expect(await within(codexRegion).findByText('Default Codex account')).toBeDefined();
     expect(within(codexRegion).getByText('Work Pro')).toBeDefined();
 
     vi.mocked(api.getClaudeAccounts).mockResolvedValue(baseState);
@@ -430,11 +430,11 @@ it('ignores a background response captured before switching accounts', async () 
   render(<CodexAccountsPanel onError={vi.fn()} />);
   await waitFor(() => expect(finish).toBeTypeOf('function'), { timeout: 3000 });
   fireEvent.click(await screen.findByRole('button', { name: 'Switch to account Work Pro' }));
-  await screen.findByText('ProjectManager uses: Work Pro');
+  await screen.findByText(/Active: Work Pro/);
   await act(async () => {
     finish(baseState);
   });
-  expect(screen.getByText('ProjectManager uses: Work Pro')).toBeDefined();
+  expect(screen.getByText(/Active: Work Pro/)).toBeDefined();
 });
 
 it('shows saved-account eligibility only while automatic switching is enabled', async () => {

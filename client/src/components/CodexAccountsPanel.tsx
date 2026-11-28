@@ -288,7 +288,7 @@ export function CodexAccountsPanel({
         ? defaultIsActive
           ? isClaude
             ? 'Default CLI account'
-            : 'Regular Codex CLI'
+            : 'Default Codex account'
           : 'No CLI login'
         : (state.accounts.find((a) => a.id === state.activeProfileId)?.name ??
           'Default CLI account');
@@ -303,9 +303,7 @@ export function CodexAccountsPanel({
           <ProviderIcon id={providerId} size={14} />
           <strong style={{ fontSize: 13 }}>{cliTitle} accounts</strong>
         </span>
-        <span className="meta">
-          {isClaude ? 'active' : 'ProjectManager uses'}: {activeLabel}
-        </span>
+        {isClaude && <span className="meta">active: {activeLabel}</span>}
       </div>
       <p
         className="faint"
@@ -424,6 +422,18 @@ export function CodexAccountsPanel({
         <div className="skeleton" style={{ height: 100 }} />
       ) : (
         <>
+          {!isClaude && (
+            <div className="codex-account-info" role="group" aria-label="Codex account summary">
+              <span>
+                <b>Default</b>:{' '}
+                {state.defaultAccount?.email ??
+                  (state.defaultAccount?.available ? 'Signed in' : 'Not signed in')}
+                {defaultIsActive && <span className="badge badge-done">Active</span>}
+              </span>
+              {!defaultIsActive && <span>Active: {activeLabel}</span>}
+              {switchStatus}
+            </div>
+          )}
           <div className="codex-accounts-toolbar">
             <label
               style={{
@@ -609,7 +619,7 @@ export function CodexAccountsPanel({
                 <span className="status-dot" aria-hidden="true" />
               )}
               <span className="codex-account-info">
-                <b>{isClaude ? 'Default Claude account' : 'Regular Codex CLI'}</b>{' '}
+                <b>Default {cliTitle} account</b>{' '}
                 <span className="faint" style={{ fontSize: 12.5 }}>
                   (<code>{credFile}</code>)
                 </span>
@@ -636,7 +646,7 @@ export function CodexAccountsPanel({
                 {state.defaultAccount && (
                   <AccountUsage account={state.defaultAccount} loading={loadingUsage} now={now} />
                 )}
-                {(isClaude || defaultIsActive) && switchStatus}
+                {isClaude && switchStatus}
               </span>
               <span className="actions codex-account-actions">
                 <button
@@ -825,7 +835,6 @@ export function CodexAccountsPanel({
                       </>
                     )}
                     <AccountUsage account={acc} loading={loadingUsage} now={now} />
-                    {!isClaude && isActive && switchStatus}
                   </span>
                   <span className="actions codex-account-actions">
                     <button
