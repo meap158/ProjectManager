@@ -92,9 +92,9 @@ shows a notice you can dismiss.
 session starts or relaunches, including when it resumes after an account switch.
 On Codex versions that support it, resuming uses a dedicated app server so the session reads
 the current login. Managed Codex launches use the saved profile installed in `auth.json`.
-To add or renew a Team login, run `.\codex-login.ps1` from the ProjectManager folder in
-PowerShell and choose the Team workspace in the Codex sign-in. The script saves the login
-automatically in ProjectManager. After switching to the renewed profile, use **Start** to resume.
+Use **Save current CLI login** in the Accounts drawer after signing in to the intended
+workspace. Signing in again in the shared home can revoke the previous saved login.
+After switching to the renewed profile, use **Start** to resume.
 ProjectManager skips saved credentials that Codex has already rejected during startup.
 
 </td>

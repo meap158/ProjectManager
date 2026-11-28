@@ -338,15 +338,13 @@ export function CodexAccountsPanel({
           ) : (
             <ol style={{ paddingLeft: 18, margin: '0 0 8px' }}>
               <li>
-                In PowerShell, open the ProjectManager folder and run <code>.\codex-login.ps1</code>
-                .
+                Run <code>codex login</code> in your terminal and choose the intended workspace.
               </li>
               <li>
-                Choose your Team workspace in the Codex sign-in. ProjectManager saves the login
-                automatically.
+                Click <strong>Save current CLI login</strong> here.
               </li>
               <li>
-                Use <strong>Switch to account</strong> to select the saved Team workspace.
+                Use <strong>Switch to account</strong> to select a saved login.
               </li>
             </ol>
           )}
@@ -356,7 +354,7 @@ export function CodexAccountsPanel({
             {isClaude &&
               ' The default row is the live login. An original login preserved before switching has its own restore action.'}
             {!isClaude &&
-              ' A new login in the default home can revoke the credential you already saved. Use a separate home for each sign-in.'}
+              ' Signing in again in the same Codex home can revoke the previous saved login.'}
             {!isClaude && ' Switching keeps each session’s conversation going.'}
           </p>
         </div>

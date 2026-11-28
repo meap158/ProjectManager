@@ -91,7 +91,7 @@ describe('CodexAccounts (PM-164)', () => {
     writeFileSync(live, personal);
 
     const reloaded = new CodexAccounts(tmpDir, db);
-    expect(() => reloaded.setActive(id)).toThrow('codex-login.ps1');
+    expect(() => reloaded.setActive(id)).toThrow('Codex could not renew this login');
     expect(readFileSync(live, 'utf8')).toBe(personal);
 
     const replacement = team('new-test-token');
@@ -149,7 +149,10 @@ describe('CodexAccounts (PM-164)', () => {
       writeFileSync(mode, 'revoked');
       await supervisor.startSession(id);
       await vi.waitFor(
-        () => expect(supervisor.getSession(id)?.restartError).toContain('codex-login.ps1'),
+        () =>
+          expect(supervisor.getSession(id)?.restartError).toContain(
+            'Codex could not renew this login',
+          ),
         { timeout: 5000 },
       );
       expect(supervisor.getSession(id)?.status).toBe('dead');

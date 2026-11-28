@@ -39,7 +39,7 @@ const AUTO_SWITCH_KEY = 'codex-accounts-auto-switch';
 const USAGE_KEY = 'codex-accounts-usage-identity-v2';
 const REJECTED_KEY = 'codex-rejected-refresh-fingerprints';
 export const CODEX_REAUTH_MESSAGE =
-  'Codex could not renew this login. Run .\\codex-login.ps1 from the ProjectManager folder and choose the intended workspace. Then start the session again.';
+  'Codex could not renew this login. Sign in to the intended workspace and save it in Settings > Agent CLIs > Codex > Accounts. Then start the session again.';
 /** Opening the accounts panel re-reads usage older than this, in the background. */
 export const USAGE_MAX_AGE_MS = ACCOUNT_USAGE_MAX_AGE_MS;
 
