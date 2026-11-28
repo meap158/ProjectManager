@@ -83,6 +83,9 @@ original login. That action uses the existing restore path. Rotation considers t
 login's availability and quota separately from the live default alias, avoiding a switch back
 to the current account through its duplicate row. Tests use temporary credential files;
 live verification only read non-secret account state and did not switch logins.
+
+## Codex saved workspaces (PM-1402)
+
 When Codex rejects a saved login, sign in to the intended workspace with `codex login`,
 then use **Save current CLI login** in Settings. Saving replaces the old credentials for
 the matching workspace and login and clears its cached usage so the next check uses the
@@ -92,3 +95,8 @@ Codex quota checks use the existing access token and workspace ID against the Ch
 usage endpoint. They never start Codex or redeem a refresh token. Codex itself renews
 credentials when it runs. A quota check can report an expired token for an inactive
 profile until that profile runs again.
+
+An explicit Start or Restart retries the pinned conversation after a failed resume. When
+Codex prints a rejected refresh-token error, supervision stops and reports account recovery
+steps. Supported CLI versions resume with a dedicated app server even under CLI-default
+permissions, so an existing daemon cannot reuse the previous login.

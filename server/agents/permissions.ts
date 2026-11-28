@@ -237,10 +237,10 @@ export function withPermissions(
   ) {
     return { command: [command[0]!, '--permission-mode', carried, ...command.slice(1)], env };
   }
-  if (level === 'cli' || command.length === 0) return { command, env };
+  if (command.length === 0) return { command, env };
   if (providerId === 'opencode') {
     // Auto mode is Claude's own (PM-326): OpenCode keeps its defaults, as the other CLIs do.
-    if (level === 'auto') return { command, env };
+    if (level === 'cli' || level === 'auto') return { command, env };
     const existing = JSON.parse(
       env.OPENCODE_CONFIG_CONTENT || process.env.OPENCODE_CONFIG_CONTENT || '{}',
     ) as Record<string, unknown>;
@@ -257,18 +257,18 @@ export function withPermissions(
       },
     };
   }
-  const args = SESSION_ARGS[providerId]?.[level];
-  if (!args) return { command, env };
-  if (command.includes(args[0]!)) return { command, env };
+  const args = level === 'cli' ? undefined : SESSION_ARGS[providerId]?.[level];
+  const permissionArgs = args && !command.includes(args[0]!) ? args : [];
   // Codex resume has its own sandbox and approval options. Put them on the resume command,
   // including when board config overrides appear before it.
   const resume = providerId === 'codex' ? command.indexOf('resume', 1) : -1;
   const insertAt = resume === -1 ? 1 : resume + 1;
   const dedicated = resume !== -1 && codexNoDaemon && !command.includes('--no-daemon');
+  if (!permissionArgs.length && !dedicated) return { command, env };
   return {
     command: [
       ...command.slice(0, insertAt),
-      ...args,
+      ...permissionArgs,
       ...(dedicated ? ['--no-daemon'] : []),
       ...command.slice(insertAt),
     ],

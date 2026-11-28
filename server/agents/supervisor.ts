@@ -421,7 +421,10 @@ export class AgentSupervisor {
   private readonly cpuBudget: boolean;
   private cpuGovernor: CpuGovernor | null = null;
   /** When each session last spawned and whether that spawn resumed a conversation. */
-  private lastSpawn = new Map<string, { at: number; resumed: boolean; byUser: boolean }>();
+  private lastSpawn = new Map<
+    string,
+    { at: number; resumed: boolean; byUser: boolean; outputOffset: number }
+  >();
   /** Sessions whose last resume died right away: their next relaunch starts fresh. */
   private resumeFailed = new Set<string>();
   /** Last busy-line timer seen per session, and when it last changed (PM-67). */
@@ -2177,6 +2180,8 @@ export class AgentSupervisor {
     const row = this.getSessionRow(id);
     if (!row) throw new AgentError(404, 'Session not found');
     if (this.live.has(`session:${id}`)) throw new AgentError(409, 'Session is already running');
+    // Start on an ended Codex session is an explicit retry of its pinned conversation.
+    if (row.provider_id === 'codex') this.resumeFailed.delete(this.logPathFor('session', id));
     if (this.restarting.get(id)?.phase === 'failed') this.restarting.delete(id);
     this.db
       .prepare(`UPDATE agent_sessions SET desired_state = 'running', restarts = 0 WHERE id = ?`)
@@ -2960,7 +2965,6 @@ export class AgentSupervisor {
           ? launch
           : (resume ?? this.resumeLatestArgv(row) ?? launch)
         : launch;
-      this.lastSpawn.set(key, { at: Date.now(), resumed: baseArgv !== launch, byUser });
       forgetTurn(row.id); // A new process: its hooks report afresh.
       const connection = this.dataDir
         ? boardConnection(
@@ -3037,6 +3041,12 @@ export class AgentSupervisor {
           // Write our banner before the host starts appending: one writer at a time keeps byte
           // offsets exact.
           if (!isRelaunch) log.append(`$ ${argv.join(' ')}\r\n(cd ${row.cwd})\r\n`);
+          this.lastSpawn.set(key, {
+            at: Date.now(),
+            resumed: baseArgv !== launch,
+            byUser,
+            outputOffset: log.totalBytes,
+          });
           const info = (await host.request({
             op: 'spawn',
             key: hostKey(row),
@@ -3056,6 +3066,12 @@ export class AgentSupervisor {
           this.wireHosted(row, host, info, log);
           return;
         }
+        this.lastSpawn.set(key, {
+          at: Date.now(),
+          resumed: baseArgv !== launch,
+          byUser,
+          outputOffset: log.totalBytes,
+        });
         const options = { cwd: row.cwd, env: processEnv(connection.env) };
         proc =
           row.terminal === 'pty' && ptyAvailable()
@@ -3135,6 +3151,21 @@ export class AgentSupervisor {
       return;
     }
     const spawned = this.lastSpawn.get(key);
+    if (row.provider_id === 'codex' && spawned && code !== null && code !== 0) {
+      const output = log.read(Math.max(spawned.outputOffset, log.totalBytes - 16_384)).data;
+      if (
+        /account\/read failed:[\s\S]*?refresh token (?:was|has been) (?:revoked|expired|already used)/i.test(
+          output,
+        )
+      ) {
+        const error =
+          'Codex could not renew this login. Sign in to the intended workspace with codex login, use Save current CLI login in Settings > Agent CLIs > Codex > Accounts, then start the session again.';
+        this.restarting.set(id, { phase: 'failed', since: Date.now(), error });
+        this.db.prepare("UPDATE agent_sessions SET desired_state = 'stopped' WHERE id = ?").run(id);
+        this.markSessionDead(id, error);
+        return;
+      }
+    }
     if (spawned?.resumed && code !== 0 && Date.now() - spawned.at < RESUME_FAIL_MS) {
       this.resumeFailed.add(key);
       // Dying this fast may be the CLI itself (the install broke after the last probe): probe

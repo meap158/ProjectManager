@@ -90,8 +90,10 @@ Grok can refresh a matching saved login after you sign in again in the CLI. The 
 shows a notice you can dismiss.
 **Settings > Agent permissions** applies your global level or per-provider override when a
 session starts or relaunches, including when it resumes after an account switch.
-On Codex versions that support it, resuming with an explicit permission level uses a dedicated
-app server for that session.
+On Codex versions that support it, resuming uses a dedicated app server so the session reads
+the current login. If Codex rejects a revoked login, sign in to the intended workspace with
+`codex login`, select **Save current CLI login** in the Codex Accounts drawer, then use
+**Start** to resume the same conversation.
 
 </td>
 </tr>

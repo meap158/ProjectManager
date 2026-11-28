@@ -16,6 +16,7 @@ import { openDb, type Db } from '../db.js';
 import { insertProject } from '../store.js';
 import { CodexAccounts } from './codexAccounts.js';
 import { AgentSupervisor } from './supervisor.js';
+import * as providers from './providers.js';
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -65,6 +66,79 @@ describe('CodexAccounts (PM-164)', () => {
     if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = prevCodexHome;
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('retries the pinned Codex conversation after a failed start and a revoked login', async () => {
+    const health = vi.spyOn(providers, 'providerBroken').mockResolvedValue(null);
+    const supervisor = new AgentSupervisor(db, path.join(tmpDir, 'logs'), { dataDir: tmpDir });
+    try {
+      await supervisor.ready;
+      const projectId = insertProject(db, 'Codex recovery', tmpDir);
+      const mode = path.join(tmpDir, 'mode');
+      const script = path.join(tmpDir, 'fake-codex.cjs');
+      const resumeId = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b12';
+      writeFileSync(
+        script,
+        `
+        const mode = require('node:fs').readFileSync(${JSON.stringify(mode)}, 'utf8');
+        if (mode === 'revoked') console.error('Error: account/read failed: Your refresh token was revoked.');
+        if (mode !== 'ready' || process.argv[2] !== 'resume' || process.argv[3] !== '${resumeId}') process.exit(1);
+        console.log('resumed original conversation');
+        setInterval(() => {}, 1000);
+      `,
+      );
+      const resume = JSON.stringify([process.execPath, script, 'resume', resumeId]);
+      const id = Number(
+        db
+          .prepare(
+            `INSERT INTO agent_sessions
+        (project_id, name, provider_id, command_json, resume_json, cwd, status,
+         desired_state, supervise, terminal, created_at, started_at, log_path)
+        VALUES (?, 'Codex', 'codex', ?, ?, ?, 'dead', 'stopped', 1, 'pipe', ?, ?, ?)`,
+          )
+          .run(
+            projectId,
+            JSON.stringify({ command: [process.execPath, script], env: {} }),
+            resume,
+            tmpDir,
+            new Date().toISOString(),
+            new Date().toISOString(),
+            path.join(tmpDir, 'recovery.log'),
+          ).lastInsertRowid,
+      );
+
+      writeFileSync(mode, 'failed');
+      await supervisor.startSession(id);
+      await vi.waitFor(
+        () => expect(supervisor.getSession(id)?.restartError).toContain('conversation failed'),
+        { timeout: 5000 },
+      );
+
+      writeFileSync(mode, 'revoked');
+      await supervisor.startSession(id);
+      await vi.waitFor(
+        () => expect(supervisor.getSession(id)?.restartError).toContain('Save current CLI login'),
+        { timeout: 5000 },
+      );
+      expect(supervisor.getSession(id)?.status).toBe('dead');
+
+      writeFileSync(mode, 'ready');
+      await supervisor.startSession(id);
+      await vi.waitFor(
+        () =>
+          expect(supervisor.readSessionOutput(id, 0)?.data).toContain(
+            'resumed original conversation',
+          ),
+        { timeout: 5000 },
+      );
+      expect(supervisor.getSession(id)?.restartError).toBeNull();
+      expect(db.prepare('SELECT resume_json FROM agent_sessions WHERE id = ?').get(id)).toEqual({
+        resume_json: resume,
+      });
+    } finally {
+      await supervisor.shutdown();
+      health.mockRestore();
+    }
   });
 
   it('imports standard and flat OAuth auth.json files, extracts email/plan metadata, and syncs config.toml', () => {

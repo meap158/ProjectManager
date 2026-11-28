@@ -227,9 +227,10 @@ anything.
   when reconnecting to a persistent PTY host. Chat treats a matching transcript entry as
   confirmation and does not resend a prompt when the outcome is uncertain.
 
-- PM-1075: Codex resume takes permission flags on the resume subcommand. When supported, Codex
-  resumes with a dedicated app server for explicit permissions so the shared daemon cannot
-  reattach its old thread state. Claude carries a
+- PM-1075 / PM-1402: Codex resume takes permission flags on the resume subcommand. When supported,
+  Codex resumes with a dedicated app server at every permission level so the shared daemon cannot
+  reuse its old thread state or login. A rejected refresh token stops automatic retries and leaves
+  the target pinned. Explicit Start and Restart can retry it after sign-in. Claude carries a
   session mode only under auto or CLI default. OpenCode merges the selected level's rules
   into its existing configuration.
 

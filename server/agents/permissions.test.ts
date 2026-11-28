@@ -23,7 +23,21 @@ describe('agent permissions', () => {
       '--no-daemon',
       'pinned-id',
     ]);
-    expect(withPermissions('codex', 'cli', resume, {}, null, true).command).toEqual(resume);
+    expect(withPermissions('codex', 'cli', resume, {}, null, true).command).toEqual([
+      'codex',
+      'resume',
+      '--no-daemon',
+      'pinned-id',
+    ]);
+    const own = ['codex', 'resume', '--sandbox', 'read-only', 'pinned-id'];
+    expect(withPermissions('codex', 'read', own, {}, null, true).command).toEqual([
+      'codex',
+      'resume',
+      '--no-daemon',
+      '--sandbox',
+      'read-only',
+      'pinned-id',
+    ]);
     expect(withPermissions('codex', 'read', resume, {}, null, false).command).not.toContain(
       '--no-daemon',
     );
