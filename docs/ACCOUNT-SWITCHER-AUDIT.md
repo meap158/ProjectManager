@@ -102,3 +102,6 @@ steps. Supported CLI versions resume with a dedicated app server even under CLI-
 permissions, so an existing daemon cannot reuse the previous login.
 Launching with a saved profile also explicitly selects file-backed authentication for sessions
 and runs, so a local keyring preference cannot override the installed login.
+If a managed session reports a rejected refresh token, ProjectManager records its fingerprint.
+Manual switches and automatic rotation skip that saved credential. Saving a fresh login clears
+the restriction for the profile by replacing the rejected credential.

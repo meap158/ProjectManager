@@ -95,6 +95,7 @@ the current login. Managed Codex launches use the saved profile installed in `au
 If Codex rejects a revoked login, sign in to the intended workspace with
 `codex login`, select **Save current CLI login** in the Codex Accounts drawer, then use
 **Start** to resume the same conversation.
+ProjectManager skips saved credentials that Codex has already rejected during startup.
 
 </td>
 </tr>

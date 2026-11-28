@@ -85,6 +85,8 @@ and global safe idle checks preserve grace work. Browser and live-account accept
 
 PM-1402 fixes Codex credential handling during usage checks and conversation restart. After
 the Team login was renewed, a stopped Codex session resumed its saved conversation under Team.
+Recurring Plus and Team sign-outs are under investigation. Account switching now skips saved
+refresh tokens that a managed Codex session has already reported as rejected.
 
 PM-579 extends Files pin management to signed-in LAN and remote devices, using the existing
 access gates and metadata store. Project files are unchanged by pin actions.

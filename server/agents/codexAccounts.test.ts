@@ -80,6 +80,26 @@ describe('CodexAccounts (PM-164)', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('keeps the current login when a saved refresh token was rejected and accepts its replacement', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const live = path.join(defaultCodexHome, 'auth.json');
+    const team = (refresh_token: string) => JSON.stringify({ tokens: { refresh_token } });
+    writeFileSync(live, team('old-test-token'));
+    accounts.rejectRefresh(accounts.refreshFingerprint(defaultCodexHome)!);
+    const id = accounts.importAccount('Team', team('old-test-token')).accounts[0]!.id;
+    const personal = JSON.stringify({ OPENAI_API_KEY: 'sk-test-personal' });
+    writeFileSync(live, personal);
+
+    const reloaded = new CodexAccounts(tmpDir, db);
+    expect(() => reloaded.setActive(id)).toThrow('Save current CLI login');
+    expect(readFileSync(live, 'utf8')).toBe(personal);
+
+    const replacement = team('new-test-token');
+    writeFileSync(path.join(reloaded.profile(id).home, 'auth.json'), replacement);
+    expect(reloaded.setActive(id).activeProfileId).toBe(id);
+    expect(readFileSync(live, 'utf8')).toBe(replacement);
+  });
+
   it('retries the pinned Codex conversation after a failed start and a revoked login', async () => {
     const health = vi.spyOn(providers, 'providerBroken').mockResolvedValue(null);
     const supervisor = new AgentSupervisor(db, path.join(tmpDir, 'logs'), { dataDir: tmpDir });

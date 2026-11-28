@@ -141,6 +141,7 @@ import { renderScreen } from './screen.js';
 import { logBase, logicalSize, physicalSize, removeLog } from './logFile.js';
 import {
   ClaudeAccounts,
+  CODEX_REAUTH_MESSAGE,
   CodexAccountError,
   CodexAccounts,
   withCodexCredentialStore,
@@ -428,7 +429,13 @@ export class AgentSupervisor {
   /** When each session last spawned and whether that spawn resumed a conversation. */
   private lastSpawn = new Map<
     string,
-    { at: number; resumed: boolean; byUser: boolean; outputOffset: number }
+    {
+      at: number;
+      resumed: boolean;
+      byUser: boolean;
+      outputOffset: number;
+      refreshFingerprint?: string;
+    }
   >();
   /** Sessions whose last resume died right away: their next relaunch starts fresh. */
   private resumeFailed = new Set<string>();
@@ -3051,6 +3058,10 @@ export class AgentSupervisor {
             resumed: baseArgv !== launch,
             byUser,
             outputOffset: log.totalBytes,
+            refreshFingerprint:
+              codexProfile && codexProfile.id !== 'default'
+                ? this.codexAccounts?.refreshFingerprint(codexProfile.home)
+                : undefined,
           });
           const info = (await host.request({
             op: 'spawn',
@@ -3076,6 +3087,10 @@ export class AgentSupervisor {
           resumed: baseArgv !== launch,
           byUser,
           outputOffset: log.totalBytes,
+          refreshFingerprint:
+            codexProfile && codexProfile.id !== 'default'
+              ? this.codexAccounts?.refreshFingerprint(codexProfile.home)
+              : undefined,
         });
         const options = { cwd: row.cwd, env: processEnv(connection.env) };
         proc =
@@ -3163,8 +3178,9 @@ export class AgentSupervisor {
           output,
         )
       ) {
-        const error =
-          'Codex could not renew this login. Sign in to the intended workspace with codex login, use Save current CLI login in Settings > Agent CLIs > Codex > Accounts, then start the session again.';
+        if (spawned.refreshFingerprint)
+          this.codexAccounts?.rejectRefresh(spawned.refreshFingerprint);
+        const error = CODEX_REAUTH_MESSAGE;
         this.restarting.set(id, { phase: 'failed', since: Date.now(), error });
         this.db.prepare("UPDATE agent_sessions SET desired_state = 'stopped' WHERE id = ?").run(id);
         this.markSessionDead(id, error);

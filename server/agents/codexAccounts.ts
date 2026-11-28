@@ -37,6 +37,9 @@ const ACTIVE_KEY = 'codex-accounts-active';
 const AUTO_SWITCH_KEY = 'codex-accounts-auto-switch';
 /** Last usage read per account home (limits and times only, never credentials). */
 const USAGE_KEY = 'codex-accounts-usage-identity-v2';
+const REJECTED_KEY = 'codex-rejected-refresh-fingerprints';
+export const CODEX_REAUTH_MESSAGE =
+  'Codex could not renew this login. Sign in to the intended workspace with codex login, use Save current CLI login in Settings > Agent CLIs > Codex > Accounts, then start the session again.';
 /** Opening the accounts panel re-reads usage older than this, in the background. */
 export const USAGE_MAX_AGE_MS = ACCOUNT_USAGE_MAX_AGE_MS;
 
@@ -72,6 +75,25 @@ export class CodexAccountError extends Error {
 }
 
 export class CodexAccounts {
+  /** Identify the refresh credential without retaining its value. */
+  refreshFingerprint(home: string): string | undefined {
+    try {
+      const auth = normalizeCodexAuth(
+        JSON.parse(readFileSync(path.join(home, 'auth.json'), 'utf8')),
+      );
+      const token = (auth?.tokens as { refresh_token?: unknown } | undefined)?.refresh_token;
+      if (typeof token === 'string' && token)
+        return createHash('sha256').update(token).digest('hex');
+    } catch {
+      // No usable file credential to attribute the failure to.
+    }
+  }
+
+  rejectRefresh(fingerprint: string): void {
+    const rejected = getSetting<string[]>(this.db, REJECTED_KEY) ?? [];
+    if (!rejected.includes(fingerprint))
+      setSetting(this.db, REJECTED_KEY, [...rejected.slice(-127), fingerprint]);
+  }
   private readonly usage = new Map<string, AccountUsageResult & { owner: string }>();
   private usageIdentity(home: string): string {
     const file = path.join(home, 'auth.json');
@@ -338,6 +360,9 @@ export class CodexAccounts {
     const defaultHome = this.defaultHome();
     const defaultFile = path.join(defaultHome, 'auth.json');
     const current = this.defaultMatch();
+    const fingerprint = this.refreshFingerprint(current === id ? defaultHome : this.home(id));
+    if (fingerprint && (getSetting<string[]>(this.db, REJECTED_KEY) ?? []).includes(fingerprint))
+      throw new CodexAccountError(409, CODEX_REAUTH_MESSAGE);
     if (current === id) return; // Already the default login.
     this.credentialRevision++;
     const leavingUsage = this.knownUsage(defaultHome);
@@ -660,6 +685,12 @@ export class CodexAccounts {
     if (left === null || left > (limitShown ? 5 : 0)) return null;
     const ranked = accounts
       .filter((a) => a.id !== currentKey && !tried.includes(a.id))
+      .filter((a) => {
+        const fingerprint = this.refreshFingerprint(a.home);
+        return (
+          !fingerprint || !(getSetting<string[]>(this.db, REJECTED_KEY) ?? []).includes(fingerprint)
+        );
+      })
       .map((account) => ({ account, quota: switchQuota(reading(account.home), now) }))
       .filter(
         (

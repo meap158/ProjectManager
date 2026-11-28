@@ -160,6 +160,7 @@ active saved copy to the default login's credential source. Refresh never switch
 Sessions and runs launched with a saved profile read the installed login from `auth.json`.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and Save current CLI login. Start retries the pinned conversation after recovery.
+Switching to a saved credential already rejected at startup shows the same recovery steps.
 Account drawer selection and Agents filter expansion persist across navigation and reloads in
 this browser. Reusable view preferences validate stored values and tolerate blocked/full storage.
 Antigravity account management is built into ProjectManager on Windows: save the current CLI login,
