@@ -656,18 +656,6 @@ export function CodexAccountsPanel({
                 </button>
               </span>
             </li>
-
-            {!isClaude && activeAccount && (
-              <li className="codex-account-row">
-                <span className="status-dot green" aria-hidden="true" />
-                <span className="codex-account-info">
-                  <b>Active Codex account</b> <span className="faint">· {activeAccount.name}</span>{' '}
-                  {activeAccount.plan && <span className="badge">{activeAccount.plan}</span>}
-                  <AccountUsage account={activeAccount} loading={loadingUsage} now={now} />
-                  {switchStatus}
-                </span>
-              </li>
-            )}
             {isClaude && state.originalAccount?.available && (
               <li className="codex-account-row">
                 <span className="status-dot" aria-hidden="true" />
@@ -693,20 +681,25 @@ export function CodexAccountsPanel({
               </li>
             )}
 
-            {orderedAccounts.map((acc) => {
+            {(isClaude || !activeAccount
+              ? orderedAccounts
+              : [activeAccount, ...orderedAccounts]
+            ).map((acc, index) => {
+              const top = !isClaude && !!activeAccount && index === 0;
+              const rowKey = top ? `active:${acc.id}` : acc.id;
               const isActive = state.activeProfileId === acc.id;
-              const isRenaming = renamingId === acc.id;
+              const isRenaming = renamingId === rowKey;
               const sameAsEmail =
                 Boolean(acc.email) &&
                 acc.email!.trim().toLowerCase() === acc.name.trim().toLowerCase();
               const showEmail = Boolean(acc.email) && !sameAsEmail;
               return (
                 <li
-                  key={acc.id}
-                  data-account-id={acc.id}
-                  className={`codex-account-row${drag.rowState(acc.id)}`}
+                  key={rowKey}
+                  data-account-id={top ? undefined : acc.id}
+                  className={`codex-account-row${top ? '' : drag.rowState(acc.id)}`}
                 >
-                  {reordering && (
+                  {!top && reordering && (
                     <button
                       type="button"
                       className="btn btn-sm account-drag-handle"
@@ -786,7 +779,14 @@ export function CodexAccountsPanel({
                       <>
                         <span className="codex-account-heading">
                           <span className="codex-account-identity">
-                            <b>{acc.name}</b>
+                            {top ? (
+                              <>
+                                <b>Active Codex account</b>{' '}
+                                <span className="faint">· {acc.name}</span>
+                              </>
+                            ) : (
+                              <b>{acc.name}</b>
+                            )}
                             {showEmail && (
                               <span className="faint" style={{ fontSize: 12.5 }}>
                                 {' '}
@@ -835,6 +835,7 @@ export function CodexAccountsPanel({
                       </>
                     )}
                     <AccountUsage account={acc} loading={loadingUsage} now={now} />
+                    {top && switchStatus}
                   </span>
                   <span className="actions codex-account-actions">
                     <button
@@ -880,7 +881,7 @@ export function CodexAccountsPanel({
                         aria-label={`Rename ${acc.name}`}
                         title={sameAsEmail ? `Add nickname for ${acc.name}` : `Rename ${acc.name}`}
                         onClick={() => {
-                          setRenamingId(acc.id);
+                          setRenamingId(rowKey);
                           setRenameDraft(acc.name);
                         }}
                       >

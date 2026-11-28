@@ -224,6 +224,12 @@ describe('CodexAccountsPanel (PM-164)', () => {
     const activeRow = screen.getByText('Active Codex account').closest('li')!;
     expect(row.nextElementSibling).toBe(activeRow);
     expect(within(activeRow).getByText(/Work Pro/)).toBeDefined();
+    expect(
+      within(activeRow).getByRole('button', { name: 'Refresh usage for Work Pro' }),
+    ).toBeDefined();
+    expect(within(activeRow).getByRole('button', { name: 'Remove Work Pro' })).toBeDefined();
+    fireEvent.click(within(activeRow).getByRole('button', { name: 'Rename Work Pro' }));
+    expect(within(activeRow).getByRole('textbox', { name: 'Rename Work Pro' })).toBeDefined();
     expect(screen.getByText('Work Pro').closest('li')).not.toBe(activeRow);
   });
 
