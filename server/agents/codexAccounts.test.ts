@@ -269,6 +269,38 @@ describe('CodexAccounts (PM-164)', () => {
     ).toContain('def-token');
   });
 
+  it('replaces a saved Team login without overwriting a personal login with the same email', async () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const defaultFile = path.join(defaultCodexHome, 'auth.json');
+    const login = (workspace: string, token: string) =>
+      JSON.stringify({
+        tokens: {
+          id_token: makeJwt({ email: 'shared@example.com' }),
+          access_token: token,
+          account_id: workspace,
+        },
+      });
+    writeFileSync(defaultFile, login('personal', 'personal-token'));
+    const personal = accounts.saveCurrentAccount().accounts[0]!;
+    writeFileSync(defaultFile, login('team', 'revoked-token'));
+    const team = accounts.saveCurrentAccount().accounts[1]!;
+    await accounts.refreshAccountUsage(team.id, async () => ({
+      status: 'expired',
+      checkedAt: new Date().toISOString(),
+      limits: null,
+    }));
+
+    writeFileSync(defaultFile, login('team', 'renewed-token'));
+    const state = accounts.saveCurrentAccount();
+    expect(state.accounts).toHaveLength(2);
+    expect(state.activeProfileId).toBe(team.id);
+    expect(state.accounts[1]?.usageStatus).not.toBe('expired');
+    accounts.setActive(personal.id);
+    expect(readFileSync(defaultFile, 'utf8')).toContain('personal-token');
+    accounts.setActive(team.id);
+    expect(readFileSync(defaultFile, 'utf8')).toContain('renewed-token');
+  });
+
   it('switches active account, toggles autoSwitch, renames, and removes unused accounts', () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const state = accounts.importAccount(

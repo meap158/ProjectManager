@@ -83,3 +83,7 @@ original login. That action uses the existing restore path. Rotation considers t
 login's availability and quota separately from the live default alias, avoiding a switch back
 to the current account through its duplicate row. Tests use temporary credential files;
 live verification only read non-secret account state and did not switch logins.
+When Codex rejects a saved login, sign in to the intended workspace with `codex login`,
+then use **Save current CLI login** in Settings. Saving replaces the old credentials for
+the matching workspace and login and clears its cached usage so the next check uses the
+new sign-in. A personal workspace and a Team workspace can share an email address.

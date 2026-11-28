@@ -94,7 +94,7 @@ export class CodexAccounts {
 
   /**
    * Where each home's usage is read from (PM-173). Usage belongs to the account, so homes with
-   * the same email share one read, from the first of them (the default login first). A second
+   * the same workspace and login share one read (the default login first). A second
    * copy of a login is never started just to read usage: the CLI refreshes its token on start,
    * and refresh tokens are single-use, so that could end the other copy's session.
    */
@@ -364,7 +364,7 @@ export class CodexAccounts {
     this.saveUsage();
   }
 
-  /** The saved profile holding the login in ~/.codex/auth.json (ChatGPT account, else email). */
+  /** The saved profile holding the login in ~/.codex/auth.json. */
   defaultMatch(): string | null {
     const defaultFile = path.join(this.defaultHome(), 'auth.json');
     if (!existsSync(defaultFile)) return null;
@@ -378,21 +378,16 @@ export class CodexAccounts {
     // Codex refreshed the tokens since: the same ChatGPT account and email.
     const current = this.loginIdentity(defaultFile);
     if (!current) return null;
-    for (const account of accounts) {
+    const matches = accounts.filter((account) => {
       const identity = this.loginIdentity(path.join(this.home(account.id), 'auth.json'));
-      const saved = identity && {
-        account: identity.account,
-        email: identity.email ?? account.email?.toLowerCase() ?? null,
-      };
-      if (
-        saved &&
-        (current.account && saved.account
-          ? current.account === saved.account && current.email === saved.email
-          : current.email !== null && current.email === saved.email)
-      )
-        return account.id;
-    }
-    return null;
+      return (
+        identity &&
+        current.account === identity.account &&
+        current.email !== null &&
+        current.email === (identity.email ?? account.email?.toLowerCase())
+      );
+    });
+    return matches.length === 1 ? matches[0]!.id : null;
   }
 
   private loginIdentity(file: string): { account: string | null; email: string | null } | null {
@@ -402,7 +397,11 @@ export class CodexAccounts {
       const auth = normalizeCodexAuth(raw);
       if (!auth) return null;
       const tokens = (auth.tokens ?? {}) as Record<string, unknown>;
-      const account = typeof tokens.account_id === 'string' ? tokens.account_id : null;
+      const claims = typeof tokens.id_token === 'string' ? decodeJwtPayload(tokens.id_token) : null;
+      const authClaim = claims?.['https://api.openai.com/auth'] as
+        Record<string, unknown> | undefined;
+      const workspace = tokens.account_id || authClaim?.chatgpt_account_id;
+      const account = typeof workspace === 'string' ? workspace : null;
       const email = extractCodexAuthMeta(auth, raw).email?.toLowerCase() ?? null;
       return account || email ? { account, email } : null;
     } catch {
@@ -512,8 +511,19 @@ export class CodexAccounts {
     }
     const raw = readFileSync(authFile, 'utf8');
     const meta = this.readAuthMeta(authFile);
-    // Already saved: switching writes the fresh tokens back to that profile, no second copy.
-    if (this.defaultMatch()) return this.state();
+    const existing = this.defaultMatch();
+    if (existing) {
+      const home = this.home(existing);
+      const saved = path.join(home, 'auth.json');
+      if (readFileSync(saved, 'utf8') !== raw) {
+        this.writePrivate(saved, raw);
+        this.credentialRevision++;
+        this.usage.delete(home);
+        this.usage.delete(this.defaultHome());
+        this.saveUsage();
+      }
+      return this.state();
+    }
     // The login stays in ~/.codex, where every Codex CLI runs (PM-243); the copy is what a later
     // switch back restores. Don't run `codex logout` there: it would revoke the saved copy too.
     return this.importAccount(name.trim() || meta.email || 'Default login copy', raw);
