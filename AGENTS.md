@@ -229,7 +229,8 @@ anything.
 
 - PM-1075 / PM-1402: Codex resume takes permission flags on the resume subcommand. When supported,
   Codex resumes with a dedicated app server at every permission level so the shared daemon cannot
-  reuse its old thread state or login. A rejected refresh token stops automatic retries and leaves
+  reuse its old thread state or login. Managed launches explicitly read the installed `auth.json`
+  so the CLI's credential-store preference cannot select a keyring login. A rejected refresh token stops automatic retries and leaves
   the target pinned. Explicit Start and Restart can retry it after sign-in. Claude carries a
   session mode only under auto or CLI default. OpenCode merges the selected level's rules
   into its existing configuration.

@@ -39,6 +39,12 @@ const AUTO_SWITCH_KEY = 'codex-accounts-auto-switch';
 const USAGE_KEY = 'codex-accounts-usage-identity-v2';
 /** Opening the accounts panel re-reads usage older than this, in the background. */
 export const USAGE_MAX_AGE_MS = ACCOUNT_USAGE_MAX_AGE_MS;
+
+/** Managed profiles are installed into the live auth.json, even if the CLI prefers a keyring. */
+export function withCodexCredentialStore(command: string[], profileId?: string): string[] {
+  if (command[0] !== 'codex' || !profileId || profileId === 'default') return command;
+  return [command[0], '-c', 'cli_auth_credentials_store="file"', ...command.slice(1)];
+}
 const MAX_AUTH_BYTES = 1024 * 1024;
 
 interface StoredAccount {

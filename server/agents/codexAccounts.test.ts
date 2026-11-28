@@ -14,7 +14,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../db.js';
 import { insertProject } from '../store.js';
-import { CodexAccounts } from './codexAccounts.js';
+import { CodexAccounts, withCodexCredentialStore } from './codexAccounts.js';
 import { AgentSupervisor } from './supervisor.js';
 import * as providers from './providers.js';
 
@@ -47,6 +47,18 @@ function writeRolloutWithRateLimit(codexHome: string, usedPercent: number, reset
 }
 
 describe('CodexAccounts (PM-164)', () => {
+  it('reads the saved profile from auth.json on resume while leaving the CLI default alone', () => {
+    const resume = ['codex', 'resume', '--no-daemon', 'pinned-id'];
+    expect(withCodexCredentialStore(resume, 'team-profile')).toEqual([
+      'codex',
+      '-c',
+      'cli_auth_credentials_store="file"',
+      'resume',
+      '--no-daemon',
+      'pinned-id',
+    ]);
+    expect(withCodexCredentialStore(resume, 'default')).toBe(resume);
+  });
   let tmpDir: string;
   let defaultCodexHome: string;
   let prevCodexHome: string | undefined;

@@ -139,7 +139,12 @@ import {
 import { resolveArgv } from './resolve.js';
 import { renderScreen } from './screen.js';
 import { logBase, logicalSize, physicalSize, removeLog } from './logFile.js';
-import { ClaudeAccounts, CodexAccountError, CodexAccounts } from './codexAccounts.js';
+import {
+  ClaudeAccounts,
+  CodexAccountError,
+  CodexAccounts,
+  withCodexCredentialStore,
+} from './codexAccounts.js';
 import { GrokAccountError, GrokAccounts } from './grokAccounts.js';
 import { ownerDrafting } from './drafting.js';
 import {
@@ -3014,7 +3019,7 @@ export class AgentSupervisor {
       );
       connection.command = permitted.command;
       connection.env = permitted.env;
-      const argv = connection.command;
+      const argv = withCodexCredentialStore(connection.command, codexProfile?.id);
       const log = this.outputFor(key, row.log_path);
       if (autoMissing)
         log.append(
@@ -3542,7 +3547,9 @@ export class AgentSupervisor {
               cwd,
             )
           : { command, env: runEnv };
-        const resolved = await resolveArgv(connection.command);
+        const resolved = await resolveArgv(
+          withCodexCredentialStore(connection.command, codexProfile?.id),
+        );
         if (this.managedRuns) {
           const pending = this.spawnManagedRun(row, {
             argv: resolved,

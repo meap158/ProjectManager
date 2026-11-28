@@ -157,6 +157,7 @@ skipped under prefers-reduced-motion (PM-529);
 order persists per provider in this
 browser, with Default pinned first. Codex accounts offer individual usage refresh, resolving the
 active saved copy to the default login's credential source. Refresh never switches credentials.
+Sessions and runs launched with a saved profile read the installed login from `auth.json`.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and Save current CLI login. Start retries the pinned conversation after recovery.
 Account drawer selection and Agents filter expansion persist across navigation and reloads in

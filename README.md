@@ -91,7 +91,8 @@ shows a notice you can dismiss.
 **Settings > Agent permissions** applies your global level or per-provider override when a
 session starts or relaunches, including when it resumes after an account switch.
 On Codex versions that support it, resuming uses a dedicated app server so the session reads
-the current login. If Codex rejects a revoked login, sign in to the intended workspace with
+the current login. Managed Codex launches use the saved profile installed in `auth.json`.
+If Codex rejects a revoked login, sign in to the intended workspace with
 `codex login`, select **Save current CLI login** in the Codex Accounts drawer, then use
 **Start** to resume the same conversation.
 
