@@ -273,6 +273,14 @@ export function CodexAccountsPanel({
 
   const defaultIsActive =
     !!state?.defaultAccount?.available && (isClaude || state.activeProfileId === null);
+  const switchStatus = state && (
+    <>
+      {state.forecast && <SwitchForecast forecast={state.forecast} now={now} />}
+      {!isClaude && followRotation && state.rotation && (
+        <RotationStatus rotation={state.rotation} resetAt={resetAt} />
+      )}
+    </>
+  );
   const activeLabel =
     state === null
       ? 'loading…'
@@ -624,10 +632,7 @@ export function CodexAccountsPanel({
                 {state.defaultAccount && (
                   <AccountUsage account={state.defaultAccount} loading={loadingUsage} now={now} />
                 )}
-                {state.forecast && <SwitchForecast forecast={state.forecast} now={now} />}
-                {!isClaude && followRotation && state.rotation && (
-                  <RotationStatus rotation={state.rotation} resetAt={resetAt} />
-                )}
+                {(isClaude || defaultIsActive) && switchStatus}
               </span>
               <span className="actions codex-account-actions">
                 <button
@@ -816,6 +821,7 @@ export function CodexAccountsPanel({
                       </>
                     )}
                     <AccountUsage account={acc} loading={loadingUsage} now={now} />
+                    {!isClaude && isActive && switchStatus}
                   </span>
                   <span className="actions codex-account-actions">
                     <button
