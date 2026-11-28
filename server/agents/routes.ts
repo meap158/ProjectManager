@@ -390,14 +390,14 @@ export function registerAgentRoutes(app: Hono, db: Db, supervisor: AgentSupervis
             .optional(),
           saveCurrent: z.boolean().optional(),
         })
-        .refine((b) => b.saveCurrent || (b.name && b.authJson), {
-          message: 'Provide name and authJson, or saveCurrent: true',
+        .refine((b) => b.saveCurrent || b.authJson, {
+          message: 'Provide authJson or saveCurrent: true',
         }),
     );
     if (body.saveCurrent) {
       return c.json(supervisor.saveCurrentCodexAccount(body.name), 201);
     }
-    return c.json(supervisor.importCodexAccount(body.name!, body.authJson!), 201);
+    return c.json(supervisor.importCodexAccount(body.name ?? '', body.authJson!), 201);
   });
 
   app.put('/agents/codex-accounts/active', async (c) => {

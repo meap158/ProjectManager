@@ -86,7 +86,8 @@ and global safe idle checks preserve grace work. Browser and live-account accept
 PM-1402 fixes Codex credential handling during usage checks and conversation restart. After
 the Team login was renewed, a stopped Codex session resumed its saved conversation under Team.
 Codex revokes the previous credential when signing into the same home. The Accounts drawer
-guides Plus and Team sign-ins through separate homes. Live verification needs owner sign-ins.
+guides Team sign-in through the standalone command, which saves its credentials automatically.
+Live verification needs owner sign-in.
 
 PM-579 extends Files pin management to signed-in LAN and remote devices, using the existing
 access gates and metadata store. Project files are unchanged by pin actions.

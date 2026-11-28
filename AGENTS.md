@@ -235,6 +235,7 @@ anything.
   fingerprint. A fresh sign-in can replace it. Explicit Start and Restart can retry the target.
   Each new OAuth login must use an empty Codex home. Codex revokes the previous login in the
   home it signs into. Import replaces a uniquely matching workspace and email.
+  `codex-login.ps1` isolates the sign-in and imports its credentials through the local API.
   Claude carries a
   session mode only under auto or CLI default. OpenCode merges the selected level's rules
   into its existing configuration.

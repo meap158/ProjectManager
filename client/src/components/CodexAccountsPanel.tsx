@@ -338,19 +338,15 @@ export function CodexAccountsPanel({
           ) : (
             <ol style={{ paddingLeft: 18, margin: '0 0 8px' }}>
               <li>
-                Open a new PowerShell window and run these commands to give this sign-in its own
-                Codex home.
+                In PowerShell, open the ProjectManager folder and run <code>.\codex-login.ps1</code>
+                .
               </li>
               <li>
-                <pre style={{ whiteSpace: 'pre-wrap' }}>
-                  {
-                    '$env:CODEX_HOME = Join-Path $env:LOCALAPPDATA ("CodexLogin-" + [guid]::NewGuid())\ncodex -c cli_auth_credentials_store=file login\nJoin-Path $env:CODEX_HOME auth.json'
-                  }
-                </pre>
+                Choose your Team workspace in the Codex sign-in. ProjectManager saves the login
+                automatically.
               </li>
               <li>
-                Sign in to the intended workspace, then use <strong>Import auth.json</strong> with
-                the printed path. Close that terminal when done.
+                Use <strong>Switch to account</strong> to select the saved Team workspace.
               </li>
             </ol>
           )}
