@@ -507,6 +507,8 @@ existing authentication. Mix agents and keep several conversations per project.
 Settings → CPU budget caps how many CPU threads all agents may use together (three quarters by
 default) and runs them at below-normal priority. Card runs also share a machine-wide limit of up
 to a quarter of your CPU threads (at most 4); the rest queue and start on their own.
+The CPU budget panel also shows whole-machine memory and free space on the data drive.
+On Windows it shows the temporary files drive separately when it differs.
 </details>
 
 <details>

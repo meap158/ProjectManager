@@ -34,6 +34,7 @@ import {
   setPermissions,
 } from './permissions.js';
 import { getCpuBudget, setCpuBudget, totalThreads } from './cpuBudget.js';
+import { readMachineCapacity } from './machineCapacity.js';
 import { slashCommands, suggestFiles } from './completions.js';
 import { findTranscript, readSubagent, transcriptSource } from './transcript.js';
 import { readSensors } from './sensors.js';
@@ -139,7 +140,12 @@ function requireProject(db: Db, c: Context): number {
   return id;
 }
 
-export function registerAgentRoutes(app: Hono, db: Db, supervisor: AgentSupervisor): void {
+export function registerAgentRoutes(
+  app: Hono,
+  db: Db,
+  supervisor: AgentSupervisor,
+  dataDir: string,
+): void {
   // ---- Providers ------------------------------------------------------------------------------
   // Global agent permissions + per-CLI overrides (Settings). Applied at each session launch.
   // With whether the installed Claude Code offers auto mode (asked once, from its --help).
@@ -180,7 +186,12 @@ export function registerAgentRoutes(app: Hono, db: Db, supervisor: AgentSupervis
       allowedThreads: stats?.allowedThreads ?? null,
     };
   };
-  app.get('/agents/cpu-budget', (c) => c.json(budgetWithGovernor(getCpuBudget(db))));
+  app.get('/agents/cpu-budget', async (c) =>
+    c.json({
+      ...budgetWithGovernor(getCpuBudget(db)),
+      machine: await readMachineCapacity(dataDir),
+    }),
+  );
 
   app.put('/agents/cpu-budget', async (c) => {
     const body = await parseBody(

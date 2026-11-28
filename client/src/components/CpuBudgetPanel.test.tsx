@@ -52,6 +52,13 @@ describe('CPU budget choices and usage metrics', () => {
       usagePercent: 25,
       agentPercent: 14.9,
       allowedThreads: 8,
+      machine: {
+        memory: { totalBytes: 1000, freeBytes: 200 },
+        disks: [
+          { label: 'ProjectManager data drive', capacity: { totalBytes: 1000, freeBytes: 10 } },
+          { label: 'Temporary files drive', capacity: null },
+        ],
+      },
     });
     vi.mocked(api.getSensors).mockResolvedValue({
       source: 'hwinfo',
@@ -70,6 +77,15 @@ describe('CPU budget choices and usage metrics', () => {
     });
     // The governor's own machine reading (one sample with the agents' share), not the sensor's.
     expect(meter.getAttribute('aria-valuenow')).toBe('25');
+    expect(screen.getByRole('meter', { name: 'Memory usage' }).getAttribute('aria-valuenow')).toBe(
+      '80',
+    );
+    expect(
+      screen
+        .getByRole('meter', { name: 'ProjectManager data drive usage' })
+        .getAttribute('aria-valuetext'),
+    ).toContain('10 B free');
+    expect(screen.getByText('Usage unavailable')).toBeDefined();
     expect(screen.getByText('25.0%')).toBeDefined();
     expect(screen.getByText(/5\.0 of 20 threads busy/)).toBeDefined();
     expect(screen.getByText(/Threshold: 14 of 20 threads \(70%\)/)).toBeDefined();

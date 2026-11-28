@@ -15,6 +15,18 @@
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.cpu-machine-capacity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.cpu-machine-capacity-detail {
+  margin-top: 6px;
+  font-size: 12px;
+}
 .cpu-budget-usage-head {
   display: flex;
   flex-wrap: wrap;

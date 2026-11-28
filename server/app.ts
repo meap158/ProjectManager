@@ -454,7 +454,7 @@ export function createApp(
   app.get('/preview/:port', previewHandler);
   app.get('/preview/:port/*', previewHandler);
 
-  registerAgentRoutes(app, db, supervisor);
+  registerAgentRoutes(app, db, supervisor, options.dataDir ?? process.cwd());
   const cardLinkWriteBack = new CardLinkWriteBack(db);
   app.get('/projects/:id/card-linking', (c) => {
     const id = parseId(c);

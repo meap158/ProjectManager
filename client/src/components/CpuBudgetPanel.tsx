@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CpuBudget, MachineSensors } from '../../../shared/types';
+import type { CpuBudget, MachineCapacity, MachineSensors } from '../../../shared/types';
 import { api } from '../api';
+import { formatBytes } from '../format';
 import { serialPoll } from '../lib/serialPoll';
 import { Dropdown } from './Dropdown';
 import './cpu-budget.css';
@@ -83,10 +84,13 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
   const save = (threads: number) => {
     const before = budget;
     if (before) setBudget({ ...before, threads }); // Optimistic; a failure restores it.
-    api.setCpuBudget(threads).then(setBudget, (e: Error) => {
-      setBudget(before);
-      onError(e.message);
-    });
+    api.setCpuBudget(threads).then(
+      (next) => setBudget((current) => ({ ...next, machine: current?.machine })),
+      (e: Error) => {
+        setBudget(before);
+        onError(e.message);
+      },
+    );
   };
 
   const handleSensorReading = useCallback((s: MachineSensors) => {
@@ -143,7 +147,7 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
           <div className="cpu-budget-usage-head">
             <span className="cpu-budget-usage-current">
               <span className={`cpu-temp-dot is-${metrics.level}`} aria-hidden="true" />
-              <span>Whole machine:</span>{' '}
+              <span>Whole machine CPU:</span>{' '}
               <b className={`num cpu-temp is-${metrics.level}`}>
                 {metrics.clampedPercent.toFixed(1)}%
               </b>{' '}
@@ -196,8 +200,51 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
           </div>
         </div>
       )}
+      {budget?.machine && (
+        <div className="cpu-machine-capacity">
+          <CapacityMeter label="Memory" capacity={budget.machine.memory} />
+          {budget.machine.disks.map(({ label, capacity }) => (
+            <CapacityMeter key={label} label={label} capacity={capacity} />
+          ))}
+        </div>
+      )}
       <SensorTable onReading={handleSensorReading} />
     </section>
+  );
+}
+
+function CapacityMeter({ label, capacity }: { label: string; capacity: MachineCapacity | null }) {
+  if (!capacity)
+    return (
+      <div>
+        <b>{label}</b>
+        <p className="faint">Usage unavailable</p>
+      </div>
+    );
+  const { totalBytes, freeBytes } = capacity;
+  const used = Math.max(0, totalBytes - freeBytes);
+  const percent = totalBytes > 0 ? Math.min(100, Math.round((100 * used) / totalBytes)) : 0;
+  const detail = `${formatBytes(used)} of ${formatBytes(totalBytes)} used · ${formatBytes(freeBytes)} free`;
+  const level = percent >= 95 ? 'hot' : percent >= 85 ? 'warm' : 'cool';
+  return (
+    <div>
+      <div className="cpu-budget-usage-head">
+        <b>{label}</b>
+        <span className={`cpu-temp is-${level}`}>{percent}%</span>
+      </div>
+      <div
+        className="cpu-budget-meter"
+        role="meter"
+        aria-label={`${label} usage`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={detail}
+      >
+        <div className={`cpu-budget-meter-fill is-${level}`} style={{ width: `${percent}%` }} />
+      </div>
+      <div className="cpu-machine-capacity-detail faint num">{detail}</div>
+    </div>
   );
 }
 

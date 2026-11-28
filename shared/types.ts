@@ -323,6 +323,10 @@ export interface AgentPermissions {
 
 /** Settings → CPU budget: how many logical CPUs agent processes may use together. */
 export interface CpuBudget {
+  machine?: {
+    memory: MachineCapacity;
+    disks: { label: string; capacity: MachineCapacity | null }[];
+  };
   /** False where the OS offers no way to apply it (macOS). */
   supported: boolean;
   totalThreads: number;
@@ -337,6 +341,11 @@ export interface CpuBudget {
    */
   agentPercent?: number | null;
   allowedThreads?: number | null;
+}
+
+export interface MachineCapacity {
+  totalBytes: number;
+  freeBytes: number;
 }
 
 /** One entry of a session's chat view (mobile): a message, a tool call or its result. */

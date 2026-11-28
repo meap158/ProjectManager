@@ -183,6 +183,10 @@ anything.
 
 ## Gotchas
 
+- PM-1403: CPU budget reads memory and disk capacity through its existing GET poll. Disk usage
+  measures the data drive and, on Windows, a separate temporary files drive when applicable.
+  Keep failed disk readings independent of CPU and memory.
+
 - PM-1085: when the server or an agent host dies, read the evidence in this order: `data/server-crashes.log`
   (FATAL JS errors, `received SIGINT/SIGHUP...`, and an `exit code=` line with memory), `data/crash-reports/`
   (Node diagnostic reports with native stacks, written for V8 aborts and uncaught exceptions),
