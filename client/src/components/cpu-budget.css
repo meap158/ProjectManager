@@ -23,6 +23,14 @@
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.cpu-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cpu-metric-label > svg {
+  flex: none;
+}
 .cpu-machine-capacity-detail {
   margin-top: 6px;
   font-size: 12px;

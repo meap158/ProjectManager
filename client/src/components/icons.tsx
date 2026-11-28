@@ -21,6 +21,33 @@ function Base({ size = 14, children, ...props }: IconProps) {
   );
 }
 
+export function CpuIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1" />
+      <rect x="6" y="6" width="4" height="4" rx=".5" />
+      <path d="M6 1.5v2m4-2v2M6 12.5v2m4-2v2M1.5 6h2m-2 4h2m9-4h2m-2 4h2" />
+    </Base>
+  );
+}
+
+export function MemoryIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="1.5" y="4" width="13" height="7" rx="1" />
+      <path d="M5 6.5v2m3-2v2m3-2v2M4 11v2m4-2v2m4-2v2" />
+    </Base>
+  );
+}
+
+export function DriveIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m2 9 2-5h8l2 5v4H2zM2 9h12m-9 2h.5" />
+    </Base>
+  );
+}
+
 /** Portfolio / overview grid. */
 export function GridIcon(props: IconProps) {
   return (

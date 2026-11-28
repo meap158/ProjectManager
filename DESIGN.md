@@ -1179,6 +1179,7 @@ Settings is split into tabs (`?tab=`): Agents (CLIs, permissions, CPU budget, in
 The CPU budget panel shows live whole-machine CPU, memory and storage. Capacity meters show
 used and free space. On Windows the temporary files drive has its own meter when it differs
 from the ProjectManager data drive. Capacity meters stack on narrow screens.
+CPU, memory and drive labels pair an outline icon with text.
 
 **Chat image attachments (PM-301):** a picked, pasted or dropped image shows in the tray at once, from the file itself (an object URL), dimmed under a spinner while it uploads; several upload side by side. Each has an x at its top right whose tap area is the chip's whole 36px corner (the chip clips anything outside it). Removing one mid-upload drops it; a failed upload stays with a red edge and Retry; previews are released on remove, send and close. Only uploaded images are sent.
 

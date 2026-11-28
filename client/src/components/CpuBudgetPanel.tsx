@@ -4,6 +4,7 @@ import { api } from '../api';
 import { formatBytes } from '../format';
 import { serialPoll } from '../lib/serialPoll';
 import { Dropdown } from './Dropdown';
+import { CpuIcon, DriveIcon, MemoryIcon } from './icons';
 import './cpu-budget.css';
 
 /** Choices: 1, every even count (whole cores with two threads each), and all threads. */
@@ -147,7 +148,10 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
           <div className="cpu-budget-usage-head">
             <span className="cpu-budget-usage-current">
               <span className={`cpu-temp-dot is-${metrics.level}`} aria-hidden="true" />
-              <span>Whole machine CPU:</span>{' '}
+              <span className="cpu-metric-label">
+                <CpuIcon />
+                Whole machine CPU:
+              </span>{' '}
               <b className={`num cpu-temp is-${metrics.level}`}>
                 {metrics.clampedPercent.toFixed(1)}%
               </b>{' '}
@@ -202,9 +206,9 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
       )}
       {budget?.machine && (
         <div className="cpu-machine-capacity">
-          <CapacityMeter label="Memory" capacity={budget.machine.memory} />
+          <CapacityMeter label="Memory" capacity={budget.machine.memory} icon={MemoryIcon} />
           {budget.machine.disks.map(({ label, capacity }) => (
-            <CapacityMeter key={label} label={label} capacity={capacity} />
+            <CapacityMeter key={label} label={label} capacity={capacity} icon={DriveIcon} />
           ))}
         </div>
       )}
@@ -213,11 +217,22 @@ export function CpuBudgetPanel({ onError }: { onError: (message: string) => void
   );
 }
 
-function CapacityMeter({ label, capacity }: { label: string; capacity: MachineCapacity | null }) {
+function CapacityMeter({
+  label,
+  capacity,
+  icon: Icon,
+}: {
+  label: string;
+  capacity: MachineCapacity | null;
+  icon: typeof MemoryIcon;
+}) {
   if (!capacity)
     return (
       <div>
-        <b>{label}</b>
+        <b className="cpu-metric-label">
+          <Icon />
+          {label}
+        </b>
         <p className="faint">Usage unavailable</p>
       </div>
     );
@@ -229,7 +244,10 @@ function CapacityMeter({ label, capacity }: { label: string; capacity: MachineCa
   return (
     <div>
       <div className="cpu-budget-usage-head">
-        <b>{label}</b>
+        <b className="cpu-metric-label">
+          <Icon />
+          {label}
+        </b>
         <span className={`cpu-temp is-${level}`}>{percent}%</span>
       </div>
       <div
