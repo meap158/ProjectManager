@@ -80,6 +80,24 @@ describe('CodexAccounts (PM-164)', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('carries trust for the exact folder and preserves destination decisions', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const saved = accounts.importAccount('Target', '{"OPENAI_API_KEY":"sk-test"}');
+    const target = accounts.profile(saved.accounts[0]!.id).home;
+    const cwd = path.join(tmpDir, 'project');
+    const header = `[projects.${JSON.stringify(process.platform === 'win32' ? cwd.toLowerCase() : cwd)}]`;
+    const source = path.join(defaultCodexHome, 'config.toml');
+    const destination = path.join(target, 'config.toml');
+    writeFileSync(source, `${header}\ntrust_level = "trusted"\n`);
+    accounts.carryFolderTrust(defaultCodexHome, target, path.join(cwd, 'child'));
+    expect(readFileSync(destination, 'utf8')).not.toContain('trust_level');
+    accounts.carryFolderTrust(defaultCodexHome, target, cwd);
+    expect(readFileSync(destination, 'utf8')).toContain(`${header}\ntrust_level = "trusted"`);
+    writeFileSync(destination, `${header}\ntrust_level = "untrusted"\n`);
+    accounts.carryFolderTrust(defaultCodexHome, target, cwd);
+    expect(readFileSync(destination, 'utf8')).toBe(`${header}\ntrust_level = "untrusted"\n`);
+  });
+
   it('keeps the current login when a saved refresh token was rejected and accepts its replacement', () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const live = path.join(defaultCodexHome, 'auth.json');

@@ -159,6 +159,7 @@ browser, with Default pinned first. Codex accounts offer individual usage refres
 saved profile to its own credential source. Refresh never switches credentials.
 Sessions and runs launched with a saved profile use its own Codex home. Save current CLI login
 transfers the OAuth credentials out of the regular CLI home so it can accept the next sign-in.
+Session switches reuse explicit trust for the same working folder in a managed profile.
 The regular Codex CLI row shows active only when signed in and selected for managed sessions.
 When a saved Codex profile is active, an Active Codex account row follows the Default row and
 shows usage, forecast and countdown. The profile also appears in the saved list. When Default

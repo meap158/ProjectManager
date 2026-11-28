@@ -948,7 +948,9 @@ export class AgentSupervisor {
         fromHome,
       );
     if (!id) return null;
-    return this.codexAccounts.carryConversation(fromHome, toHome, id) ? id : null;
+    if (!this.codexAccounts.carryConversation(fromHome, toHome, id)) return null;
+    this.codexAccounts.carryFolderTrust(fromHome, toHome, row.cwd);
+    return id;
   }
 
   /** Resolve before stopping the original process. Missing/ambiguous targets fail closed. */

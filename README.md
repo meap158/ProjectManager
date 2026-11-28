@@ -96,6 +96,8 @@ Run `codex login` and choose the intended workspace, then use **Save current CLI
 before signing into another account. Saving transfers the OAuth login to ProjectManager and
 signs the regular CLI out locally. Use **Switch to account** to select the saved profile.
 After switching to the renewed profile, use **Start** to resume a stopped session.
+Saved-profile switches carry existing trust for that exact folder when Codex has no decision
+in the destination profile.
 ProjectManager skips saved credentials that Codex has already rejected during startup.
 
 </td>

@@ -183,6 +183,9 @@ anything.
 
 ## Gotchas
 
+- PM-1423: Codex account switches can carry explicit trust for the exact working folder
+  into a managed profile. Preserve existing destination decisions and leave the regular CLI home alone.
+
 - PM-1417: Codex uses the same title index for generated and manual names. Sync ProjectManager
   names out to Codex only. Claude and Grok still expose manual names separately.
 

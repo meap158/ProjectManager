@@ -821,6 +821,56 @@ export class CodexAccounts {
     return carried;
   }
 
+  /** Carry only Codex's explicit trust for this exact directory into a managed profile. */
+  carryFolderTrust(fromHome: string, toHome: string, cwd: string): void {
+    if (
+      normalPath(fromHome) === normalPath(toHome) ||
+      normalPath(toHome) === normalPath(this.defaultHome())
+    )
+      return;
+    try {
+      const source = readFileSync(path.join(fromHome, 'config.toml'), 'utf8');
+      const destination = path.join(toHome, 'config.toml');
+      const current = existsSync(destination) ? readFileSync(destination, 'utf8') : '';
+      // A table-shaped line inside a multiline string is not a trust decision.
+      if (
+        source.includes('"""') ||
+        source.includes("'''") ||
+        current.includes('"""') ||
+        current.includes("'''")
+      )
+        return;
+      const project = normalPath(cwd);
+      const trustTable = /^\[projects\.(?:'([^'\r\n]+)'|("(?:[^"\\]|\\.)+"))\]\s*$/;
+      const matching = (line: string) => {
+        const match = trustTable.exec(line.trim());
+        return !!match && normalPath(match[1] ?? JSON.parse(match[2]!)) === project;
+      };
+      const lines = source.split(/\r?\n/);
+      const index = lines.findIndex(matching);
+      if (
+        index < 0 ||
+        !/^trust_level\s*=\s*["']trusted["']\s*$/.test(lines[index + 1]?.trim() ?? '')
+      )
+        return;
+      // Respect explicit destination entries, including alternate TOML layouts we do not edit.
+      if (
+        current.split(/\r?\n/).some(matching) ||
+        current.toLowerCase().includes(project.toLowerCase()) ||
+        current.includes('projects =') ||
+        current.includes('[projects]') ||
+        current.includes(JSON.stringify(project).slice(1, -1))
+      )
+        return;
+      this.writePrivate(
+        destination,
+        `${current.trimEnd()}\n\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`,
+      );
+    } catch {
+      // Let Codex prompt if the decision cannot be read or written safely.
+    }
+  }
+
   private carryRollout(source: string, fromHome: string, toHome: string): boolean {
     try {
       if (toHome !== this.defaultHome()) this.syncConfigToml(toHome);
