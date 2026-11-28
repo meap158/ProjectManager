@@ -286,7 +286,9 @@ export function CodexAccountsPanel({
       ? 'loading…'
       : state.activeProfileId === null
         ? defaultIsActive
-          ? 'Default CLI account'
+          ? isClaude
+            ? 'Default CLI account'
+            : 'Regular Codex CLI'
           : 'No CLI login'
         : (state.accounts.find((a) => a.id === state.activeProfileId)?.name ??
           'Default CLI account');
@@ -301,7 +303,9 @@ export function CodexAccountsPanel({
           <ProviderIcon id={providerId} size={14} />
           <strong style={{ fontSize: 13 }}>{cliTitle} accounts</strong>
         </span>
-        <span className="meta">active: {activeLabel}</span>
+        <span className="meta">
+          {isClaude ? 'active' : 'ProjectManager uses'}: {activeLabel}
+        </span>
       </div>
       <p
         className="faint"
@@ -605,7 +609,7 @@ export function CodexAccountsPanel({
                 <span className="status-dot" aria-hidden="true" />
               )}
               <span className="codex-account-info">
-                <b>Default {cliTitle} account</b>{' '}
+                <b>{isClaude ? 'Default Claude account' : 'Regular Codex CLI'}</b>{' '}
                 <span className="faint" style={{ fontSize: 12.5 }}>
                   (<code>{credFile}</code>)
                 </span>
@@ -987,8 +991,8 @@ function RotationStatus({
       {waitingOnQuota
         ? `Next quota reset ${formatReset(resetAt as string, clock)}, checking back automatically.`
         : seconds > 0
-          ? `Next check in ${seconds}s.`
-          : 'Checking again shortly.'}
+          ? `Next auto-switch check in ${seconds}s.`
+          : 'Auto-switch will check again shortly.'}
     </span>
   );
 }
@@ -1005,7 +1009,7 @@ function SwitchForecast({ forecast: f, now }: { forecast: AccountSwitchForecast;
   let text: string;
   if (f.kind === 'off') text = 'At its limit, and automatic switching is off.';
   else if (f.kind === 'next')
-    text = `${f.atLimit ? 'At its limit' : `${f.left}% left`}. Next account forecast: ${f.name} (5-hour ${f.fiveHour}% left, weekly ${f.weekly}% left). Switching requires fresh quota and all Codex work to reach a safe idle point.`;
+    text = `${f.atLimit ? 'At its limit' : `${f.left}% left`}. Next eligible account: ${f.name} (5-hour ${f.fiveHour}% left, weekly ${f.weekly}% left). Switching requires fresh quota and all Codex work to reach a safe idle point.`;
   else if (Date.parse(f.at) <= time)
     text = f.current
       ? 'Its limit has reset: sessions waiting at the limit continue here once usage is checked again.'

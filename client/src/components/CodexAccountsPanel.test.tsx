@@ -165,7 +165,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
       [...document.querySelectorAll('.codex-accounts-list > li .codex-account-info b')].map(
         (el) => el.textContent,
       );
-    expect(names()).toEqual(['Default Codex account', 'Personal', 'Work Pro']);
+    expect(names()).toEqual(['Regular Codex CLI', 'Personal', 'Work Pro']);
     // The move is announced, and the moved row settles with a highlight (PM-529).
     expect(screen.getByText('Moved Personal to position 1 of 2')).toBeTruthy();
     expect(
@@ -180,7 +180,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     vi.mocked(api.getCodexAccounts).mockResolvedValue(reordered);
     render(<CodexAccountsPanel onError={vi.fn()} />);
     await screen.findByText('Personal');
-    expect(names()).toEqual(['Default Codex account', 'Personal', 'Work Pro']);
+    expect(names()).toEqual(['Regular Codex CLI', 'Personal', 'Work Pro']);
   });
   it('explains how auto-switch picks an account', async () => {
     HTMLDialogElement.prototype.showModal = vi.fn();
@@ -201,7 +201,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     const onError = vi.fn();
     render(<CodexAccountsPanel onError={onError} />);
 
-    expect(await screen.findByText('Default Codex account')).toBeDefined();
+    expect(await screen.findByText('Regular Codex CLI')).toBeDefined();
     expect(screen.getByText('Work Pro')).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to account Work Pro' }));
@@ -219,9 +219,9 @@ describe('CodexAccountsPanel (PM-164)', () => {
       defaultAccount: { available: false },
     });
     render(<CodexAccountsPanel onError={vi.fn()} />);
-    const row = (await screen.findByText('Default Codex account')).closest('li')!;
+    const row = (await screen.findByText('Regular Codex CLI')).closest('li')!;
     expect(within(row).queryByText('active')).toBeNull();
-    expect(screen.getByText('active: Work Pro')).toBeDefined();
+    expect(screen.getByText('ProjectManager uses: Work Pro')).toBeDefined();
   });
 
   it('imports a saved auth.json profile and toggles auto-switch', async () => {
@@ -241,7 +241,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
 
     const onError = vi.fn();
     render(<CodexAccountsPanel onError={onError} />);
-    await screen.findByText('Default Codex account');
+    await screen.findByText('Regular Codex CLI');
 
     fireEvent.click(
       screen.getByRole('checkbox', {
@@ -312,7 +312,7 @@ describe('CodexAccountsPanel (PM-164)', () => {
     expect(codexExpandBtn.getAttribute('aria-expanded')).toBe('true');
 
     const codexRegion = await within(cliSection).findByRole('region', { name: 'Codex accounts' });
-    expect(await within(codexRegion).findByText('Default Codex account')).toBeDefined();
+    expect(await within(codexRegion).findByText('Regular Codex CLI')).toBeDefined();
     expect(within(codexRegion).getByText('Work Pro')).toBeDefined();
 
     vi.mocked(api.getClaudeAccounts).mockResolvedValue(baseState);
@@ -430,11 +430,11 @@ it('ignores a background response captured before switching accounts', async () 
   render(<CodexAccountsPanel onError={vi.fn()} />);
   await waitFor(() => expect(finish).toBeTypeOf('function'), { timeout: 3000 });
   fireEvent.click(await screen.findByRole('button', { name: 'Switch to account Work Pro' }));
-  await screen.findByText('active: Work Pro');
+  await screen.findByText('ProjectManager uses: Work Pro');
   await act(async () => {
     finish(baseState);
   });
-  expect(screen.getByText('active: Work Pro')).toBeDefined();
+  expect(screen.getByText('ProjectManager uses: Work Pro')).toBeDefined();
 });
 
 it('shows saved-account eligibility only while automatic switching is enabled', async () => {
@@ -483,7 +483,7 @@ it('ticks the supervisor check countdown and shows its guard and last failure', 
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.getByText(/Next check in 10s/).textContent).toContain(
+    expect(screen.getByText(/Next auto-switch check in 10s/).textContent).toContain(
       'Codex session 12 is still working.',
     );
     expect(screen.getByText(/Last switch failed/).textContent).toContain(
@@ -492,7 +492,7 @@ it('ticks the supervisor check countdown and shows its guard and last failure', 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    expect(screen.getByText(/Next check in 9s/)).toBeDefined();
+    expect(screen.getByText(/Next auto-switch check in 9s/)).toBeDefined();
     unmount();
   } finally {
     vi.useRealTimers();
@@ -555,7 +555,7 @@ it('names the quota reset instead of a per-second countdown while waiting on it'
       await Promise.resolve();
     });
     expect(screen.getByText(/Next quota reset in/)).toBeDefined();
-    expect(screen.queryByText(/Next check in/)).toBeNull();
+    expect(screen.queryByText(/Next auto-switch check in/)).toBeNull();
     unmount();
   } finally {
     vi.useRealTimers();

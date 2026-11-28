@@ -161,6 +161,8 @@ Sessions and runs launched with a saved profile use its own Codex home. Save cur
 transfers the OAuth credentials out of the regular CLI home so it can accept the next sign-in.
 The regular Codex CLI row shows active only when signed in and selected for managed sessions.
 The Codex forecast and next-check countdown appear with the active account.
+The header names the account ProjectManager uses. Regular Codex CLI labels the terminal login.
+The countdown explicitly names the next auto-switch check.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and saving the current CLI login. Start retries the pinned conversation after recovery.
 Switching to a saved credential already rejected at startup shows the same recovery steps.
