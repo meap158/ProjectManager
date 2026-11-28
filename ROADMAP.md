@@ -83,8 +83,8 @@ Preview, Files menu and Inbox.
 PM-305 refines existing Codex rotation: fresh exhaustion, 5-hour/weekly/saved-order ranking,
 and global safe idle checks preserve grace work. Browser and live-account acceptance remain pending.
 
-PM-1402 fixes Codex credential handling during usage checks and conversation restart. Live
-Plus and Team switch verification depends on renewing the affected saved workspace logins.
+PM-1402 fixes Codex credential handling during usage checks and conversation restart. After
+the Team login was renewed, a stopped Codex session resumed its saved conversation under Team.
 
 PM-579 extends Files pin management to signed-in LAN and remote devices, using the existing
 access gates and metadata store. Project files are unchanged by pin actions.
