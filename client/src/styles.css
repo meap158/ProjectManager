@@ -5280,6 +5280,32 @@ span.path-link:hover .path-icon {
 .codex-accounts-list {
   position: relative;
 }
+.codex-accounts-list > .codex-account-row-current {
+  align-items: flex-start;
+  background: var(--surface-raised);
+  border-radius: 0;
+}
+.codex-accounts-list > .codex-account-row-current:first-child {
+  border-start-start-radius: var(--radius);
+  border-start-end-radius: var(--radius);
+}
+.codex-accounts-list > .codex-account-row-current:not(:has(+ .codex-account-row-current)) {
+  border-end-start-radius: var(--radius);
+  border-end-end-radius: var(--radius);
+  margin-block-end: 12px;
+}
+.codex-account-row-current > .status-dot {
+  margin-block-start: 6px;
+}
+@media (max-width: 600px) {
+  .codex-account-row-current > .codex-account-info {
+    flex-basis: calc(100% - 24px);
+  }
+  .codex-account-row-current > .codex-account-actions {
+    justify-content: flex-start;
+    margin-inline-start: 18px;
+  }
+}
 /* The handle sits in the middle of its row, however tall the row's usage lines make it. */
 .codex-account-row > .account-drag-handle {
   align-self: center;

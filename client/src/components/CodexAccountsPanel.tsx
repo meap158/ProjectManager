@@ -601,7 +601,7 @@ export function CodexAccountsPanel({
             {drag.announcement}
           </span>
           <ul ref={listRef} className="list codex-accounts-list">
-            <li className="codex-account-row">
+            <li className={`codex-account-row${isClaude ? '' : ' codex-account-row-current'}`}>
               {defaultIsActive ? (
                 <span className="status-dot green" role="img" aria-label="Active account" />
               ) : (
@@ -697,7 +697,7 @@ export function CodexAccountsPanel({
                 <li
                   key={rowKey}
                   data-account-id={top ? undefined : acc.id}
-                  className={`codex-account-row${top ? '' : drag.rowState(acc.id)}`}
+                  className={`codex-account-row${top ? ' codex-account-row-current' : drag.rowState(acc.id)}`}
                 >
                   {!top && reordering && (
                     <button

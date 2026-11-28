@@ -164,6 +164,8 @@ When a saved Codex profile is active, an Active Codex account row follows the De
 shows usage, forecast and countdown. The profile also appears in the saved list. When Default
 is active, its row shows the forecast and countdown.
 Both saved profile rows share the same account controls.
+Default and Active share a surface above the saved profiles. On phones their controls sit below
+the account details and retain 44px touch targets.
 The countdown explicitly names the next auto-switch check.
 If Codex reports a revoked refresh token during launch, the session failure message points to
 sign-in and saving the current CLI login. Start retries the pinned conversation after recovery.
