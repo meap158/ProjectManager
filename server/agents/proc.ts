@@ -25,7 +25,7 @@ export interface SpawnOptions {
   env: Record<string, string>;
   cols?: number;
   rows?: number;
-  pasteSettleMs?: number;
+  pasteSettleMs?: number | ((paste: string) => number);
 }
 
 type NodePty = typeof import('node-pty');

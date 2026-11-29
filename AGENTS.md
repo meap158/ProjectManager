@@ -236,6 +236,7 @@ anything.
 - PM-1076: Codex terminal input leaves a longer gap between paste and Enter, including
   when reconnecting to a persistent PTY host. Chat treats a matching transcript entry as
   confirmation and does not resend a prompt when the outcome is uncertain.
+  PM-1453 extends the gap for larger payloads so ConPTY can drain the paste before Enter.
 
 - PM-1075 / PM-1402: Codex resume takes permission flags on the resume subcommand. When supported,
   Codex resumes with a dedicated app server at every permission level so the shared daemon cannot

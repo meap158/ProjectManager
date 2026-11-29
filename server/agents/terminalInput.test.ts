@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CODEX_PASTE_SETTLE_MS, terminalInput } from './terminalInput.js';
+import { CODEX_PASTE_SETTLE_MS, codexPasteSettleMs, terminalInput } from './terminalInput.js';
 
 afterEach(() => vi.useRealTimers());
 
 describe('terminal input submission', () => {
+  it('allows additional time for a large Codex paste and submits exactly once', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const input = terminalInput(write, codexPasteSettleMs);
+    const paste = `\x1b[200~${'handoff\n'.repeat(2000)}\x1b[201~`;
+    input.write(`${paste}\r`);
+    vi.advanceTimersByTime(9999);
+    expect(write.mock.calls).toEqual([[paste]]);
+    vi.advanceTimersByTime(1);
+    expect(write.mock.calls).toEqual([[paste], ['\r']]);
+  });
   it.each([true, false])(
     'paces Codex submissions across both send paths (combined: %s)',
     (combined) => {

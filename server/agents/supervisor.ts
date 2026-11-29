@@ -123,7 +123,7 @@ import { HostClient } from './host/client.js';
 import type { HostSessionInfo } from './host/protocol.js';
 import { fetchScript, recipeFor } from './install.js';
 import { processEnv, ptyAvailable, spawnPipe, spawnPty, type AgentProc } from './proc.js';
-import { CODEX_PASTE_SETTLE_MS, terminalInput } from './terminalInput.js';
+import { codexPasteSettleMs, terminalInput } from './terminalInput.js';
 import { projectGitEnv } from '../gitIdentity.js';
 import {
   buildDispatchArgv,
@@ -262,7 +262,7 @@ class HostedProc implements AgentProc {
   ) {
     // Pace Codex on this side of the socket too. A persistent host can outlive a server update.
     if (providerId === 'codex')
-      this.pacedInput = terminalInput((data) => this.writeToHost(data), CODEX_PASTE_SETTLE_MS);
+      this.pacedInput = terminalInput((data) => this.writeToHost(data), codexPasteSettleMs);
   }
 
   private writeToHost(data: string): void {
@@ -3120,7 +3120,7 @@ export class AgentSupervisor {
           row.terminal === 'pty' && ptyAvailable()
             ? spawnPty(resolved, {
                 ...options,
-                pasteSettleMs: row.provider_id === 'codex' ? CODEX_PASTE_SETTLE_MS : undefined,
+                pasteSettleMs: row.provider_id === 'codex' ? codexPasteSettleMs : undefined,
               })
             : spawnPipe(resolved, { ...options, stdin: true });
       } catch (e) {

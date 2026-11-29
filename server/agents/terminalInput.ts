@@ -1,7 +1,15 @@
 /** Let interactive CLIs finish handling a bracketed paste before submitting it. */
-export const CODEX_PASTE_SETTLE_MS = 1500;
+export const CODEX_PASTE_SETTLE_MS = 2500;
 
-export function terminalInput(write: (data: string) => void, settleMs = 500) {
+/** Large pastes can still be draining through ConPTY after the write returns. */
+export function codexPasteSettleMs(paste: string): number {
+  return Math.max(CODEX_PASTE_SETTLE_MS, Math.min(10_000, Buffer.byteLength(paste)));
+}
+
+export function terminalInput(
+  write: (data: string) => void,
+  settleMs: number | ((paste: string) => number) = 500,
+) {
   const pending: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -14,10 +22,13 @@ export function terminalInput(write: (data: string) => void, settleMs = 500) {
       if (end >= 0) {
         write(data.slice(0, split));
         if (data.length > split) pending.unshift(data.slice(split));
-        timer = setTimeout(() => {
-          timer = undefined;
-          flush();
-        }, settleMs);
+        timer = setTimeout(
+          () => {
+            timer = undefined;
+            flush();
+          },
+          typeof settleMs === 'number' ? settleMs : settleMs(data.slice(0, split)),
+        );
       } else {
         write(data);
       }
