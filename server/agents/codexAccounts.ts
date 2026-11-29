@@ -1778,6 +1778,53 @@ export class ClaudeAccounts {
     return this.state();
   }
 
+  /**
+   * The saved profile a login belongs to: one holding the same credential, else one for the same
+   * email and plan. With several for one email (saved before this check), the one with the same credential
+   * wins, then the oldest, which usually carries the nickname.
+   */
+  private savedMatch(
+    auth: Record<string, unknown>,
+    email: string | null,
+    plan: string | null,
+  ): { id: string } | null {
+    const accounts = this.readRegistry().accounts;
+    const oauth = auth.claudeAiOauth as Record<string, unknown> | undefined;
+    const holdsSame = (id: string): boolean => {
+      try {
+        const saved = normalizeClaudeAuth(
+          JSON.parse(readFileSync(path.join(this.home(id), '.credentials.json'), 'utf8')),
+        );
+        if (!saved) return false;
+        const theirs = saved.claudeAiOauth as Record<string, unknown> | undefined;
+        if (oauth && theirs) {
+          return ['accessToken', 'refreshToken'].some(
+            (key) => typeof oauth[key] === 'string' && !!oauth[key] && oauth[key] === theirs[key],
+          );
+        }
+        return (
+          typeof auth.ANTHROPIC_API_KEY === 'string' &&
+          !!auth.ANTHROPIC_API_KEY &&
+          auth.ANTHROPIC_API_KEY === saved.ANTHROPIC_API_KEY
+        );
+      } catch {
+        return false;
+      }
+    };
+    const byCredential = accounts.find((account) => holdsSame(account.id));
+    if (byCredential) return byCredential;
+    if (!email) return null;
+    const sameEmail = accounts
+      // The same email on another plan (pro and max) is a different login: kept apart.
+      .filter(
+        (account) =>
+          account.email?.toLowerCase() === email.toLowerCase() &&
+          (!plan || !account.plan || plan.toLowerCase() === account.plan.toLowerCase()),
+      )
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return sameEmail[0] ?? null;
+  }
+
   importAccount(name: string, authJson: string): CodexAccountsState {
     if (Buffer.byteLength(authJson, 'utf8') > MAX_AUTH_BYTES)
       throw new CodexAccountError(400, 'Claude credentials file is larger than 1 MB');
@@ -1794,6 +1841,29 @@ export class ClaudeAccounts {
     const meta = extractClaudeAuthMeta(auth, parsed);
     const fallbackName = name.trim() || meta.email || '';
     const cleanName = this.cleanName(fallbackName);
+
+    // A login that is already saved is updated in place (its id, nickname and place in the
+    // order stay), never saved a second time: saving the current login again after Claude
+    // rotated its tokens used to add a duplicate row for the same account.
+    const existing = this.savedMatch(auth, meta.email, meta.plan);
+    if (existing) {
+      const dir = this.home(existing.id);
+      this.writePrivate(path.join(dir, '.credentials.json'), `${JSON.stringify(auth)}\n`);
+      const registry = this.readRegistry();
+      this.writeRegistry({
+        ...registry,
+        accounts: registry.accounts.map((account) =>
+          account.id === existing.id
+            ? {
+                ...account,
+                email: meta.email ?? account.email,
+                plan: meta.plan ?? account.plan,
+              }
+            : account,
+        ),
+      });
+      return this.state();
+    }
 
     const id = randomUUID();
     const dir = this.home(id);

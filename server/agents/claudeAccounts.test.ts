@@ -452,3 +452,38 @@ it('records a status line report under the login in use now, not the launch toke
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+it('saving a login that is already saved updates that profile; another plan stays separate', () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'pm-claude-dupes-'));
+  const db = openDb(':memory:');
+  try {
+    const pool = new ClaudeAccounts(temp, db);
+    const login = (token: string, refresh: string, plan: string, email = 'me@example.com') =>
+      JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: refresh }, email, plan });
+    const first = pool.importAccount('Main', login('a1', 'r1', 'max')).accounts;
+    expect(first).toHaveLength(1);
+    const id = first[0]!.id;
+    pool.renameAccount(id, 'My nickname');
+
+    // Claude rotated both tokens: same email and plan, so the saved profile is updated in place.
+    const rotated = pool.importAccount('me@example.com', login('a2', 'r2', 'max')).accounts;
+    expect(rotated).toHaveLength(1);
+    expect(rotated[0]!.id).toBe(id);
+    expect(rotated[0]!.name).toBe('My nickname');
+    const saved = JSON.parse(
+      readFileSync(path.join(temp, 'claude-accounts', id, '.credentials.json'), 'utf8'),
+    );
+    expect(saved.claudeAiOauth.accessToken).toBe('a2');
+
+    // The same email on another plan is a different login.
+    expect(pool.importAccount('me pro', login('b1', 'br1', 'pro')).accounts).toHaveLength(2);
+    // A different email is a different login.
+    expect(
+      pool.importAccount('other', login('c1', 'cr1', 'max', 'other@example.com')).accounts,
+    ).toHaveLength(3);
+    // The identical credential is the same login, whatever name it is saved under.
+    expect(pool.importAccount('again', login('b1', 'br1', 'pro')).accounts).toHaveLength(3);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
