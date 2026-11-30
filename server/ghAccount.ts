@@ -50,6 +50,7 @@ const tokenCache = new Map<string, Cached<string>>();
 export function resetGhAccountCache(): void {
   accountsCache = null;
   tokenCache.clear();
+  ownerCache.clear();
 }
 
 function fresh<T>(entry: Cached<T> | null | undefined): entry is Cached<T> {
@@ -155,11 +156,46 @@ export function githubRepoOf(url: string): { owner: string; repo: string } | nul
  * otherwise the remotes in gh's own order of preference (upstream, github, origin, then the rest).
  */
 export async function repoOwner(cwd: string): Promise<string | null> {
+  const named = await namedRepo(cwd);
+  if (!named) return null;
+  return currentOwner(named.owner, named.repo);
+}
+
+const ownerCache = new Map<string, Cached<string>>();
+
+/**
+ * Who owns `owner/repo` on GitHub now. A transferred repo keeps answering at its old address
+ * through a redirect, and the folder's remote still names the old owner, so the name in the
+ * remote can be stale (PM-1463). Asks GitHub as gh's active account and falls back to the name it
+ * was given when that account cannot see the repo or gh is missing. Cached for a minute.
+ */
+async function currentOwner(owner: string, repo: string): Promise<string> {
+  const slug = `${owner}/${repo}`.toLowerCase();
+  const cached = ownerCache.get(slug);
+  if (fresh(cached)) return cached.value;
+  // gh's own active account only: no other account's token is borrowed to look.
+  const value = run(
+    'gh',
+    ['repo', 'view', `${owner}/${repo}`, '--json', 'owner', '--jq', '.owner.login'],
+    { timeoutMs: 15_000 },
+  ).then(
+    (r) => (LOGIN.test(r.stdout.trim()) ? r.stdout.trim() : owner),
+    () => owner,
+  );
+  ownerCache.set(slug, { at: Date.now(), value });
+  return value;
+}
+
+/** The repo `gh` picks in this folder, by name only (the owner here may be out of date). */
+async function namedRepo(cwd: string): Promise<{ owner: string; repo: string } | null> {
   const chosen = await run('gh', ['repo', 'set-default', '--view'], {
     cwd,
     timeoutMs: 15_000,
   }).then(
-    (r) => /^([A-Za-z0-9-]+)\/[A-Za-z0-9_.-]+$/.exec(r.stdout.trim())?.[1] ?? null,
+    (r) => {
+      const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)$/.exec(r.stdout.trim());
+      return m ? { owner: m[1]!, repo: m[2]! } : null;
+    },
     () => null,
   );
   if (chosen) return chosen;
@@ -179,10 +215,10 @@ export async function repoOwner(cwd: string): Promise<string | null> {
     .map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim()))
     .flatMap((m) => {
       const repo = m ? githubRepoOf(m[2]!) : null;
-      return m && repo ? [{ name: m[1]!, owner: repo.owner }] : [];
+      return m && repo ? [{ name: m[1]!, owner: repo.owner, repo: repo.repo }] : [];
     })
     .sort((a, b) => rank(a.name) - rank(b.name));
-  return found[0]?.owner ?? null;
+  return found[0] ? { owner: found[0].owner, repo: found[0].repo } : null;
 }
 
 /** Whether `login` is one of the logged-in accounts (re-reads gh once if it isn't cached yet). */

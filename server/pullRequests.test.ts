@@ -53,7 +53,9 @@ function fakeRunner(match: (cmd: string, args: string[]) => Reply | undefined) {
 }
 /** Calls that work out which gh account to act as (ghAccount.ts), not the PR work itself. */
 const isIdentityCall = (cmd: string, args: string[]) =>
-  (cmd === 'gh' && (args[0] === 'auth' || (args[0] === 'repo' && args[1] === 'set-default'))) ||
+  (cmd === 'gh' &&
+    (args[0] === 'auth' ||
+      (args[0] === 'repo' && (args[1] === 'set-default' || args[1] === 'view')))) ||
   (cmd === 'git' && args[0] === 'config');
 const calls = () =>
   vi
@@ -499,6 +501,27 @@ describe('gh account per repository', () => {
     await pullRequestAction('folder', 7, { action: 'ready' });
     expect(new Set(tokensUsed())).toEqual(new Set(['none']));
     expect(vi.mocked(run).mock.calls.some(([, args]) => args[1] === 'token')).toBe(false);
+  });
+
+  it('follows a transferred repo to its new owner although the remote still names the old one (PM-1463)', async () => {
+    fakeRunner((cmd, args) => {
+      if (cmd === 'gh' && args[0] === 'auth' && args[1] === 'status')
+        return { stdout: STATUS_JSON };
+      if (cmd === 'gh' && args[0] === 'auth' && args[1] === 'token') {
+        const user = args[args.indexOf('--user') + 1];
+        return { stdout: `${user === 'meap158' ? TOKEN_158 : TOKEN_WORK}\n` };
+      }
+      if (cmd === 'gh' && args[0] === 'repo' && args[1] === 'view')
+        return args[2] === 'meap158/BatTu' ? { stdout: 'meapwork\n' } : { fail: true };
+      if (cmd === 'gh' && args[0] === 'repo')
+        return { stdout: 'X No default remote repository has been set.' };
+      if (cmd === 'git' && args[0] === 'config')
+        return { stdout: 'remote.origin.url https://github.com/meap158/BatTu.git\n' };
+      return isRepoCall(args) ? { stdout: REPO_JSON } : { stdout: '[]' };
+    });
+    const list = await pullRequests('folder');
+    expect(list.account).toMatchObject({ login: 'meapwork', source: 'owner', owner: 'meapwork' });
+    expect(new Set(tokensUsed())).toEqual(new Set([TOKEN_WORK]));
   });
 
   it('acts as the owner even when that owner is the active account (an account switch then changes nothing)', async () => {
