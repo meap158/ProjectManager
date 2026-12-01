@@ -122,7 +122,7 @@ export function installCrashForensics(dataDir: string): void {
     process.report.compact = true;
     process.report.reportOnFatalError = true;
     process.report.reportOnUncaughtException = true;
-    process.report.excludeNetwork = true;
+    (process.report as { excludeNetwork?: boolean }).excludeNetwork = true;
   } catch {
     // Reports are an extra.
   }
