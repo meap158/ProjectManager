@@ -514,6 +514,17 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
                 disabled={busy}
                 onClick={() => void act(methods.save)}
               />
+              {!isGrok && (
+                <ConfirmDelete
+                  small
+                  label="Add another account"
+                  text="Add another account"
+                  heading="Add another Antigravity account?"
+                  message="Saves the current login, then clears agy's local sign-in so you can sign in as a different account. Nothing is revoked: you can switch back to the saved login at any time. Run agy and sign in; the new login is saved automatically."
+                  onConfirm={() => act(api.addAntigravityAccount).then(() => undefined)}
+                  disabled={busy}
+                />
+              )}
               <AccountToolbarAction
                 kind="import"
                 label="Import credential file"

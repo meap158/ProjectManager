@@ -685,6 +685,8 @@ export const api = {
     request<NativeAccountsState>('DELETE', `/agents/grok-accounts/${encodeURIComponent(id)}`),
   saveAntigravityAccount: () =>
     request<AntigravityAccountsState>('POST', '/agents/antigravity-accounts', {}),
+  addAntigravityAccount: () =>
+    request<AntigravityAccountsState>('POST', '/agents/antigravity-accounts/add', {}),
   importAntigravityAccount: (authJson: string) =>
     request<AntigravityAccountsState>('POST', '/agents/antigravity-accounts', { authJson }),
   refreshAntigravityAccounts: () =>

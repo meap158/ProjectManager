@@ -49,6 +49,7 @@ export const antigravityAccounts = (refresh = false) =>
   refresh ? native.refresh() : native.state(true);
 export const switchAntigravityAccount = (id: string) => native.switch(id);
 export const saveAntigravityAccount = (name?: string) => native.saveCurrent(name);
+export const addAntigravityAccount = () => native.addAccount();
 export const importAntigravityAccount = (raw: string, name?: string) => native.import(raw, name);
 export const refreshAntigravityAccount = (id: string) => native.refresh(id);
 export const renameAntigravityAccount = (id: string, name: string) => native.rename(id, name);

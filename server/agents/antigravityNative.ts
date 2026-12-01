@@ -226,9 +226,42 @@ export class NativeAntigravityAccounts {
           : (report?.usageStatus ?? 'not_loaded'),
     };
   }
+  private get pendingFile() {
+    return path.join(this.root, 'pending-add');
+  }
+  /**
+   * Keeps saved snapshots current without ever adding an account on its own. agy renews its access
+   * token in place, so a snapshot taken earlier goes stale; copying the live login over its own
+   * snapshot (newer expiry only) means a later sign-out cannot strand it. After "Add another
+   * account" the next login agy signs in with is saved as well. Best effort: never throws.
+   */
+  private syncLive(raw: string) {
+    try {
+      const meta = identity(raw);
+      const rows = this.registry();
+      const row = rows.find((a) => a.id === meta.id);
+      if (row) {
+        let stale = true;
+        try {
+          const saved = parseAgyCredential(this.decrypt(meta.id)).token.expiry;
+          const live = parseAgyCredential(raw).token.expiry;
+          stale = !saved || Date.parse(live ?? '') > Date.parse(saved);
+        } catch {
+          // An unreadable snapshot is replaced by the live login.
+        }
+        if (stale) this.snapshot(raw);
+      } else if (existsSync(this.pendingFile)) {
+        this.snapshot(raw);
+        rmSync(this.pendingFile, { force: true });
+      }
+    } catch {
+      // Housekeeping only.
+    }
+  }
   async state(refreshStale = false): Promise<AntigravityAccountsState> {
     const raw = await this.current();
     const active = raw ? identity(raw).id : null;
+    if (raw && !this.busy) this.syncLive(raw);
     const saved = this.registry();
     const accounts = saved.map((row) => {
       try {
@@ -277,6 +310,41 @@ export class NativeAntigravityAccounts {
       const raw = await this.current();
       if (!raw) throw new Error('Sign in with agy first, then save the current login.');
       this.snapshot(raw, name);
+      return this.state();
+    });
+  }
+  /**
+   * agy has no sign-in command that keeps the current login, and signing in as someone else means
+   * discarding the stored one. So: save the current login (checked by reading it back), then clear
+   * agy's local sign-in. Nothing is revoked at Google, so the saved login stays usable. The next
+   * login agy gets is saved automatically (`syncLive`).
+   */
+  async addAccount() {
+    return this.exclusive(async () => {
+      const old = await this.current();
+      if (!old) throw new Error('Not signed in. Run agy and sign in, then save that login.');
+      const id = this.snapshot(old);
+      if (identity(this.decrypt(id)).id !== id)
+        throw new Error('Saved login could not be checked.');
+      const oldMirror = existsSync(this.tokenFile) ? readFileSync(this.tokenFile) : null;
+      try {
+        if (!this.store.rollbackEmpty) throw new Error('unsupported');
+        await this.store.rollbackEmpty();
+        rmSync(this.tokenFile, { force: true });
+        if (await this.store.read()) throw new Error('still signed in');
+        mkdirSync(this.root, { recursive: true, mode: 0o700 });
+        writeFileSync(this.pendingFile, new Date().toISOString(), { mode: 0o600 });
+      } catch {
+        try {
+          await this.store.write(old);
+          if (oldMirror) this.atomic(this.tokenFile, oldMirror);
+        } catch {
+          throw new Error(
+            'Could not sign agy out and the restore was incomplete. The login is saved; switch to it to restore it.',
+          );
+        }
+        throw new Error('Could not clear the current agy sign-in; nothing was changed.');
+      }
       return this.state();
     });
   }

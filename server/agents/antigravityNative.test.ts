@@ -268,3 +268,72 @@ it('invalidates cached quota on credential changes and does not resurrect disk u
   expect((await service.state()).defaultAccount?.usage.fiveHour).toBeNull();
   expect((await create().state()).accounts[0]?.usage.fiveHour).toBeNull();
 });
+
+it('adds another account by saving the login and clearing agy, then captures the next login', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-add-'));
+  dirs.push(root);
+  let live: string | null = credential('a@example.com');
+  const store = {
+    read: vi.fn(async () => live),
+    write: vi.fn(async (raw: string) => {
+      live = raw;
+    }),
+    rollbackEmpty: vi.fn(async () => {
+      live = null;
+    }),
+  };
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+  );
+  const state = await service.addAccount();
+  expect(live).toBeNull();
+  expect(state.accounts.map((a) => a.email)).toEqual(['a@example.com']);
+  expect(state.defaultAccount).toBeNull();
+  // The user signs in as someone else; the next read saves that login too.
+  live = credential('b@example.com');
+  const after = await service.state();
+  expect(after.accounts.map((a) => a.email).sort()).toEqual(['a@example.com', 'b@example.com']);
+  // Only the first login after the add is captured.
+  live = credential('c@example.com');
+  expect((await service.state()).accounts).toHaveLength(2);
+});
+
+it('restores the login when clearing agy fails, and refuses with nothing signed in', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-add-'));
+  dirs.push(root);
+  let live: string | null = credential('a@example.com');
+  const store = {
+    read: vi.fn(async () => live),
+    write: vi.fn(async (raw: string) => {
+      live = raw;
+    }),
+    rollbackEmpty: vi.fn(async () => {
+      throw new Error('denied');
+    }),
+  };
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+  );
+  await expect(service.addAccount()).rejects.toThrow(/nothing was changed/);
+  expect(live).toBe(credential('a@example.com'));
+  live = null;
+  await expect(service.addAccount()).rejects.toThrow(/Not signed in/);
+});
+
+it('keeps a saved snapshot current when agy renews its token', async () => {
+  const { service, setLive } = setup();
+  const older = JSON.parse(credential('a@example.com'));
+  older.token.expiry = '2098-01-01T00:00:00Z';
+  setLive(JSON.stringify(older));
+  await service.saveCurrent();
+  setLive(credential('a@example.com'));
+  await service.state();
+  setLive(null as unknown as string);
+  const saved = await service.state();
+  expect(saved.accounts).toHaveLength(1);
+  expect(saved.accounts[0]!.usageStatus).not.toBe('expired');
+});

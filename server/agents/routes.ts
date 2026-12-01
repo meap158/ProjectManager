@@ -4,6 +4,7 @@ import {
   switchAntigravityAccount,
   saveAntigravityAccount,
   importAntigravityAccount,
+  addAntigravityAccount,
   refreshAntigravityAccount,
   renameAntigravityAccount,
   removeAntigravityAccount,
@@ -362,6 +363,7 @@ export function registerAgentRoutes(
         : saveAntigravityAccount(body.name)),
     );
   });
+  app.post('/agents/antigravity-accounts/add', async (c) => c.json(await addAntigravityAccount()));
   app.post('/agents/antigravity-accounts/usage', async (c) =>
     c.json(await antigravityAccounts(true)),
   );
