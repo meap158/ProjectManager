@@ -1175,6 +1175,7 @@ export function createApp(
         aud: z.string().max(64),
         hostname: z.string().max(253),
         emails: z.array(z.string().max(254)).max(20),
+        longSessionEmails: z.array(z.string().max(254)).max(20).optional(),
       }),
     );
     return c.json(await failAsBadRequest(() => remote.configure(body)));

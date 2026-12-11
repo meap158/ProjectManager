@@ -33,6 +33,8 @@ export { REMOTE_HEADER };
 const COOKIE = '__Host-pm_remote';
 const TOTP_PATH = '/__pm/code';
 const SESSION_TTL_MS = 12 * 3_600_000;
+// Browsers cap cookie lifetime at 400 days, so "keep me signed in" is a sliding year.
+const LONG_SESSION_TTL_MS = 365 * 24 * 3_600_000;
 const MAX_SESSIONS = 10;
 const FAIL_WINDOW_MS = 10 * 60_000;
 const MAX_FAILS_PER_EMAIL = 5;
@@ -102,8 +104,11 @@ function cookieValue(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
-const sessionCookie = (token: string) =>
-  `${COOKIE}=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`;
+const sessionCookie = (token: string, ttlMs: number) =>
+  `${COOKIE}=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttlMs / 1000}`;
+
+const ttlFor = (config: RemoteConfig, email: string) =>
+  config.longSessionEmails?.includes(email) ? LONG_SESSION_TTL_MS : SESSION_TTL_MS;
 
 function codePage(message: string | null, next: string): string {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
@@ -224,7 +229,15 @@ export class RemoteAccess {
     if (emails.some((e) => !EMAIL.test(e))) throw new Error('Allowed emails: check the format');
     const s = this.settings();
     // Changed details end every session: they were issued under the old ones.
-    this.save({ ...s, config: { team, aud, hostname, emails }, sessions: [] });
+    // Only an allowed email can have the long session.
+    const longSessionEmails = [
+      ...new Set((input.longSessionEmails ?? []).map((e) => e.trim().toLowerCase())),
+    ].filter((e) => emails.includes(e));
+    this.save({
+      ...s,
+      config: { team, aud, hostname, emails, longSessionEmails },
+      sessions: [],
+    });
     if (this.server) {
       await this.stop();
       await this.start();
@@ -376,7 +389,7 @@ export class RemoteAccess {
         email: identity.email,
         signedInAt: stamp,
         lastSeenAt: stamp,
-        expiresAt: new Date(this.now() + SESSION_TTL_MS).toISOString(),
+        expiresAt: new Date(this.now() + ttlFor(s.config, identity.email)).toISOString(),
         tokenHash: hash(sessionToken),
       };
       // Persisting lastStep keeps a used code dead across restarts.
@@ -391,7 +404,7 @@ export class RemoteAccess {
       res
         .writeHead(303, {
           ...HARDENING,
-          'set-cookie': sessionCookie(sessionToken),
+          'set-cookie': sessionCookie(sessionToken, ttlFor(s.config, identity.email)),
           location: safeNext,
         })
         .end();
@@ -425,13 +438,13 @@ export class RemoteAccess {
             ? {
                 ...x,
                 lastSeenAt: new Date(this.now()).toISOString(),
-                expiresAt: new Date(this.now() + SESSION_TTL_MS).toISOString(),
+                expiresAt: new Date(this.now() + ttlFor(s.config, x.email)).toISOString(),
               }
             : x,
         ),
       });
       if (req.method === 'GET' && (req.headers.accept ?? '').includes('text/html')) {
-        res.setHeader('set-cookie', sessionCookie(cookie!));
+        res.setHeader('set-cookie', sessionCookie(cookie!, ttlFor(s.config, session.email)));
       }
     }
     if (alt !== null) {

@@ -290,6 +290,11 @@ export interface RemoteConfig {
   hostname: string;
   /** Emails allowed in. Never empty while enabled. */
   emails: string[];
+  /**
+   * Emails (a subset of `emails`) whose authenticator-code session lasts a year, sliding, instead
+   * of the usual 12 hours. Everyone else keeps the short session.
+   */
+  longSessionEmails?: string[];
 }
 
 /** Opt-in remote access through a Cloudflare Tunnel (server/remote.ts). */

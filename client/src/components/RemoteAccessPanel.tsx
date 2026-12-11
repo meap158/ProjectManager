@@ -32,9 +32,13 @@ export function RemoteAccessPanel({ onError }: { onError: (message: string) => v
 
 function LocalRemoteAccessPanel({ onError }: { onError: (message: string) => void }) {
   const [status, setStatus] = useState<RemoteStatus | null>(null);
-  const [form, setForm] = useState<{ team: string; aud: string; hostname: string; emails: string }>(
-    { team: '', aud: '', hostname: '', emails: '' },
-  );
+  const [form, setForm] = useState<{
+    team: string;
+    aud: string;
+    hostname: string;
+    emails: string;
+    longSessionEmails: string;
+  }>({ team: '', aud: '', hostname: '', emails: '', longSessionEmails: '' });
   const [code, setCode] = useState('');
   const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +49,11 @@ function LocalRemoteAccessPanel({ onError }: { onError: (message: string) => voi
       (s) => {
         if (!active) return;
         setStatus(s);
-        setForm({ ...s.config, emails: s.config.emails.join('\n') });
+        setForm({
+          ...s.config,
+          emails: s.config.emails.join('\n'),
+          longSessionEmails: (s.config.longSessionEmails ?? []).join('\n'),
+        });
       },
       (e: Error) => active && onError(e.message),
     );
@@ -84,6 +92,7 @@ function LocalRemoteAccessPanel({ onError }: { onError: (message: string) => voi
     aud: form.aud,
     hostname: form.hostname,
     emails: form.emails.split(/[\s,;]+/).filter(Boolean),
+    longSessionEmails: form.longSessionEmails.split(/[\s,;]+/).filter(Boolean),
   });
 
   return (
@@ -156,6 +165,17 @@ function LocalRemoteAccessPanel({ onError }: { onError: (message: string) => voi
                   rows={3}
                   value={form.emails}
                   onChange={(e) => setForm({ ...form, emails: e.target.value })}
+                />
+              </label>
+              <label className="remote-field remote-field-wide">
+                <span>
+                  Stay signed in for a year (optional, one per line, must be allowed above)
+                </span>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={form.longSessionEmails}
+                  onChange={(e) => setForm({ ...form, longSessionEmails: e.target.value })}
                 />
               </label>
             </div>

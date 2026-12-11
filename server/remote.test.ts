@@ -195,6 +195,17 @@ describe('remote access gate', () => {
     expect(t.seen[0]).toEqual({ host: 'localhost:5180', lan: '1', remote: '1' });
   });
 
+  it('gives a listed email a year-long cookie and everyone else twelve hours', async () => {
+    const age = (reply: Reply) =>
+      Number(/Max-Age=(\d+)/.exec(String((reply.headers['set-cookie'] as string[])[0]))![1]);
+    const t = await setup();
+    expect(age(await t.form(t.codeAt(0)))).toBe(12 * 3600);
+    await t.remote.configure({ ...t.remote.status().config, longSessionEmails: [owner, 'x@y.zz'] });
+    // An email that is not allowed is dropped from the long list.
+    expect(t.remote.status().config.longSessionEmails).toEqual([owner]);
+    expect(age(await t.form(t.codeAt(1)))).toBe(365 * 24 * 3600);
+  });
+
   it('refuses a replayed code and locks out after five wrong ones', async () => {
     const t = await setup();
     const code = t.codeAt(0);
