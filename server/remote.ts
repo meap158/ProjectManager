@@ -104,8 +104,10 @@ function cookieValue(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
+// A long session uses Lax: Strict is withheld on the first request when a link or another app
+// (iOS Chrome opening a saved link) starts the navigation, so the code page came back every time.
 const sessionCookie = (token: string, ttlMs: number) =>
-  `${COOKIE}=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttlMs / 1000}`;
+  `${COOKIE}=${token}; Secure; HttpOnly; SameSite=${ttlMs === LONG_SESSION_TTL_MS ? 'Lax' : 'Strict'}; Path=/; Max-Age=${ttlMs / 1000}`;
 
 const ttlFor = (config: RemoteConfig, email: string) =>
   config.longSessionEmails?.includes(email) ? LONG_SESSION_TTL_MS : SESSION_TTL_MS;

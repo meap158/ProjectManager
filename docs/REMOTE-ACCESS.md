@@ -49,7 +49,8 @@ Cloudflare side (needs your Cloudflare account; the app cannot do this for you):
    To let one email stay signed in longer, give it its own Allow policy with a longer **session
    duration** (Cloudflare allows up to one month per sign-in) and keep a separate short policy for
    the others. In ProjectManager, list that email under "Stay signed in for a year": its
-   authenticator-code session then slides for a year instead of 12 hours. Cloudflare has no
+   authenticator-code session then slides for a year instead of 12 hours, and its cookie is
+   SameSite=Lax so opening a saved link from another app (iOS) still finds it. Cloudflare has no
    "never expires", so that email still signs in to Cloudflare once per policy duration.
 4. Copy two values from Zero Trust: your **team name** (`<team>.cloudflareaccess.com`) and the
    application's **Application Audience (AUD) tag**.

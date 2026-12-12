@@ -203,7 +203,9 @@ describe('remote access gate', () => {
     await t.remote.configure({ ...t.remote.status().config, longSessionEmails: [owner, 'x@y.zz'] });
     // An email that is not allowed is dropped from the long list.
     expect(t.remote.status().config.longSessionEmails).toEqual([owner]);
-    expect(age(await t.form(t.codeAt(1)))).toBe(365 * 24 * 3600);
+    const long = await t.form(t.codeAt(1));
+    expect(age(long)).toBe(365 * 24 * 3600);
+    expect(String((long.headers['set-cookie'] as string[])[0])).toMatch(/SameSite=Lax/);
   });
 
   it('refuses a replayed code and locks out after five wrong ones', async () => {
