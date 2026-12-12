@@ -1138,8 +1138,13 @@ export class CodexAccounts {
   }
 
   private isReferenced(home: string): boolean {
-    for (const table of ['agent_sessions', 'agent_runs'] as const) {
-      const rows = this.db.prepare(`SELECT command_json FROM ${table}`).all() as {
+    // A finished run can never use this profile again, so only runs still going block removal.
+    // Sessions stay in the check: a stopped one can be woken and resumed with its profile.
+    for (const [table, filter] of [
+      ['agent_sessions', ''],
+      ['agent_runs', ' WHERE ended_at IS NULL'],
+    ] as const) {
+      const rows = this.db.prepare(`SELECT command_json FROM ${table}${filter}`).all() as {
         command_json: string;
       }[];
       for (const row of rows) {

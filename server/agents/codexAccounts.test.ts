@@ -445,6 +445,36 @@ describe('CodexAccounts (PM-164)', () => {
     expect(removed.activeProfileId).toBeNull();
   });
 
+  it('only lets runs that are still going block removing an account', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const id = accounts.importAccount('Old', JSON.stringify({ OPENAI_API_KEY: 'sk-old' }))
+      .accounts[0]!.id;
+    const projectId = insertProject(db, 'old-runs', path.join(tmpDir, 'old-runs'));
+    const addRun = (status: string, endedAt: string | null) =>
+      db
+        .prepare(
+          `INSERT INTO agent_runs(project_id,name,provider_id,command_json,status,created_at,ended_at,log_path)
+           VALUES (?,'run','codex',?,?,?,?,?)`,
+        )
+        .run(
+          projectId,
+          JSON.stringify({ command: ['codex'], env: {}, codexAccountId: id }),
+          status,
+          new Date().toISOString(),
+          endedAt,
+          path.join(tmpDir, `run-${status}.log`),
+        ).lastInsertRowid;
+    const running = addRun('running', null);
+    addRun('succeeded', new Date().toISOString());
+    expect(() => accounts.removeAccount(id)).toThrow(/before removing/);
+    db.prepare('UPDATE agent_runs SET status = ?, ended_at = ? WHERE id = ?').run(
+      'failed',
+      new Date().toISOString(),
+      Number(running),
+    );
+    expect(accounts.removeAccount(id).accounts).toHaveLength(0);
+  });
+
   it('rotates to the next non-exhausted untried account on usage limits and migrates rollout files', async () => {
     writeFileSync(
       path.join(defaultCodexHome, 'auth.json'),
