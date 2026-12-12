@@ -423,6 +423,18 @@ export class RemoteAccess {
         )
       : undefined;
     if (!session) {
+      // Why the code page came back, without the token itself: no cookie sent, or one we do not know.
+      const known = cookie ? s.sessions.find((x) => x.tokenHash === hash(cookie)) : undefined;
+      const why = !cookie
+        ? 'no cookie sent'
+        : !known
+          ? 'cookie not recognised'
+          : known.email !== identity.email
+            ? 'cookie belongs to another email'
+            : 'session expired';
+      console.log(
+        `[remote] code required for ${identity.email}: ${why} (${req.method} ${url.pathname})`,
+      );
       if (url.pathname.startsWith('/api/')) {
         res.writeHead(401, { ...HARDENING, 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'Enter your authenticator code first' }));
