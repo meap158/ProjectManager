@@ -475,6 +475,55 @@ describe('CodexAccounts (PM-164)', () => {
     expect(accounts.removeAccount(id).accounts).toHaveLength(0);
   });
 
+  it('repoints stopped sessions when removing an account while still blocking on running sessions', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const id = accounts.importAccount('Expired', JSON.stringify({ OPENAI_API_KEY: 'sk-old' }))
+      .accounts[0]!.id;
+    const projectId = Number(
+      db
+        .prepare('INSERT INTO projects(name, path, created_at) VALUES (?, ?, ?)')
+        .run('demo', tmpDir, new Date().toISOString()).lastInsertRowid,
+    );
+    const oldHome = path.join(tmpDir, 'codex-accounts', id);
+    const addSession = (status: string) =>
+      Number(
+        db
+          .prepare(
+            `INSERT INTO agent_sessions(project_id, name, provider_id, command_json, cwd, status, desired_state, supervise, created_at, started_at, log_path, terminal)
+             VALUES (?, 'Codex', 'codex', ?, ?, ?, 'stopped', 0, ?, ?, ?, 'pipe')`,
+          )
+          .run(
+            projectId,
+            JSON.stringify({
+              command: ['codex'],
+              env: { CODEX_HOME: oldHome },
+              codexAccountId: id,
+            }),
+            tmpDir,
+            status,
+            new Date().toISOString(),
+            new Date().toISOString(),
+            path.join(tmpDir, `session-${status}.log`),
+          ).lastInsertRowid,
+      );
+    const runningId = addSession('running');
+    const stoppedId = addSession('exited');
+    expect(() => accounts.removeAccount(id)).toThrow(/running Codex sessions/i);
+
+    db.prepare("UPDATE agent_sessions SET status = 'exited' WHERE id = ?").run(runningId);
+    expect(accounts.removeAccount(id).accounts).toHaveLength(0);
+
+    const row = db
+      .prepare('SELECT command_json FROM agent_sessions WHERE id = ?')
+      .get(stoppedId) as { command_json: string };
+    const parsed = JSON.parse(row.command_json) as {
+      codexAccountId?: string;
+      env?: { CODEX_HOME?: string };
+    };
+    expect(parsed.codexAccountId).toBe('default');
+    expect(parsed.env?.CODEX_HOME).toBe(defaultCodexHome);
+  });
+
   it('rotates to the next non-exhausted untried account on usage limits and migrates rollout files', async () => {
     writeFileSync(
       path.join(defaultCodexHome, 'auth.json'),

@@ -562,8 +562,17 @@ export class CodexAccounts {
     if (this.isReferenced(profileHome))
       throw new CodexAccountError(
         409,
-        'Remove the Codex sessions and runs using this account before removing it',
+        'Stop or switch the running Codex sessions and runs using this account before removing it',
       );
+
+    // Stopped sessions from earlier runs may still point at this profile's CODEX_HOME.
+    // Carry their saved rollouts (best effort) and repoint them to the fallback profile so
+    // removing an unused or expired account never strands or blocks on historical sessions.
+    const fallback =
+      this.selectedId() !== id
+        ? this.selectedProfile()
+        : { id: 'default', name: 'Default Codex account', home: this.defaultHome() };
+    this.repointStoppedSessions(id, profileHome, fallback.id, fallback.home);
 
     const registry = this.readRegistry();
     const nextActive = registry.activeProfileId === id ? null : registry.activeProfileId;
@@ -1137,11 +1146,59 @@ export class CodexAccounts {
     }
   }
 
+  private repointStoppedSessions(
+    id: string,
+    profileHome: string,
+    fallbackId: string,
+    fallbackHome: string,
+  ): void {
+    const rows = this.db
+      .prepare("SELECT id, command_json, resume_json FROM agent_sessions WHERE status != 'running'")
+      .all() as { id: number; command_json: string; resume_json: string | null }[];
+    const update = this.db.prepare('UPDATE agent_sessions SET command_json = ? WHERE id = ?');
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.command_json) as {
+          command?: string[];
+          env?: Record<string, string>;
+          codexAccountId?: string;
+        };
+        const matches =
+          parsed.codexAccountId === id ||
+          (parsed.env?.CODEX_HOME && normalPath(parsed.env.CODEX_HOME) === normalPath(profileHome));
+        if (!matches) continue;
+        if (row.resume_json) {
+          try {
+            const resume = JSON.parse(row.resume_json) as string[];
+            const resumeIdx = resume.indexOf('resume');
+            const convId = resumeIdx >= 0 ? resume[resumeIdx + 1] : undefined;
+            if (convId && convId !== '--last') {
+              this.carryConversation(profileHome, fallbackHome, convId);
+            }
+          } catch {
+            // Best-effort conversation carry for historical stopped sessions.
+          }
+        }
+        const nextEnv = { ...(parsed.env ?? {}), CODEX_HOME: fallbackHome };
+        update.run(
+          JSON.stringify({
+            ...parsed,
+            env: nextEnv,
+            codexAccountId: fallbackId,
+          }),
+          row.id,
+        );
+      } catch {
+        // Ignore malformed historical command_json rows.
+      }
+    }
+  }
+
   private isReferenced(home: string): boolean {
-    // A finished run can never use this profile again, so only runs still going block removal.
-    // Sessions stay in the check: a stopped one can be woken and resumed with its profile.
+    // Only live sessions and runs still going block removal. Stopped sessions are repointed
+    // to the fallback profile (with their saved rollouts carried over) before deleting `home`.
     for (const [table, filter] of [
-      ['agent_sessions', ''],
+      ['agent_sessions', " WHERE status = 'running'"],
       ['agent_runs', ' WHERE ended_at IS NULL'],
     ] as const) {
       const rows = this.db.prepare(`SELECT command_json FROM ${table}${filter}`).all() as {
