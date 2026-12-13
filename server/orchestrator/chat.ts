@@ -78,6 +78,7 @@ import {
 import {
   addMessage,
   inboxFor,
+  orchestratorLine,
   lastContact,
   listMessages,
   noteContact,
@@ -2407,7 +2408,11 @@ ${detail.body.slice(0, 3000)}`,
             ? `${sessionLabel(s!)} is asking the user something; leave it to them`
             : `${sessionLabel(s!)} is working; check back later`,
         );
-      this.supervisor.sendInput(s!.id, `\x1b[200~${input.text}\x1b[201~\r`, false);
+      this.supervisor.sendInput(
+        s!.id,
+        `\x1b[200~${orchestratorLine(instance.name, input.text)}\x1b[201~\r`,
+        false,
+      );
       noteContact(this.db, s!.id, orchestratorId);
       this.record(
         orchestratorId,

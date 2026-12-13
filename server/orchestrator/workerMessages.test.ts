@@ -7,6 +7,7 @@ import {
   chatText,
   inboxFor,
   listMessages,
+  NOT_THE_OWNER,
   WAKE_GAP_MS,
   WAKES_PER_HOUR,
   WorkerMessenger,
@@ -87,7 +88,7 @@ describe('worker messages (PM-432)', () => {
     expect(state.sent).toEqual([
       [
         7,
-        `Reply from the orchestrator "Games" to your message #${q.id}: SQLite, as the roadmap says`,
+        `Reply from the orchestrator "Games" to your message #${q.id}. ${NOT_THE_OWNER}\n\nSQLite, as the roadmap says`,
       ],
     ]);
     messenger.tick();

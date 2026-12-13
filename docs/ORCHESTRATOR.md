@@ -312,6 +312,8 @@ chat opens it in Agents; "Ask it to check" buttons, plus a "Project alerts" row 
 for one alert kind: `POST /orchestrators/:id/check` with `focus: "attention"` and `attentionKinds`), and orchestrators, their sections and
 Activity collapse with a chevron (remembered in the browser, `pm.orchestrator.collapsed`).
 
+**Messages typed into a session (PM-1547).** Every orchestrator message that reaches a session, sent at once or queued, opens with a line naming the orchestrator and saying it is not the owner and grants no approval the owner has not given. Control characters are stripped first, so text copied from a worker cannot end the bracketed paste early. Both paths share `orchestratorLine` in `server/orchestrator/workerMessages.ts`.
+
 ## Next integration work
 
 1. Persistent instance/assignment/event storage and validated API.
