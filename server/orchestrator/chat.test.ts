@@ -1346,6 +1346,11 @@ describe('worker messages and goals (PM-432, PM-433)', () => {
       messageId: number;
     };
     expect(other.messageId).not.toBe(first.messageId);
+    // A retry still returns the first message when the hourly limit is already used.
+    for (let i = 0; i < 4; i++) t.chat.fromWorker(7, { kind: 'status', text: `More ${i}` });
+    expect(
+      (t.chat.fromWorker(7, { kind: 'status', text: 'More 3' }) as { messageId: number }).messageId,
+    ).toBeGreaterThan(first.messageId);
     t.db.close();
   });
 

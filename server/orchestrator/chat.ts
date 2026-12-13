@@ -1551,10 +1551,6 @@ export class OrchestratorChat implements OrchestratorToolHost {
       );
     if (owner!.strategy === 'observe')
       fail(`The orchestrator "${owner!.name}" is Watch only; write your note on the card instead`);
-    if (sentLastHour(this.db, owner!.id, s!.id) >= WORKER_MESSAGES_PER_HOUR)
-      fail(
-        `You have sent ${WORKER_MESSAGES_PER_HOUR} messages this hour; keep working and put further notes on the card`,
-      );
     // A retried tool call (or a model repeating itself) must not post the same note twice (PM-1547).
     const repeat = findRepeat(this.db, owner!.id, s!.id, input.kind, input.text);
     if (repeat)
@@ -1564,6 +1560,10 @@ export class OrchestratorChat implements OrchestratorToolHost {
         orchestrator: owner!.name,
         note: 'The same message was already sent a moment ago; nothing new was posted.',
       };
+    if (sentLastHour(this.db, owner!.id, s!.id) >= WORKER_MESSAGES_PER_HOUR)
+      fail(
+        `You have sent ${WORKER_MESSAGES_PER_HOUR} messages this hour; keep working and put further notes on the card`,
+      );
     const message = addMessage(this.db, {
       orchestratorId: owner!.id,
       sessionId: s!.id,
