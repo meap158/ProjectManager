@@ -137,6 +137,29 @@ export function sentLastHour(db: Db, orchestratorId: string, sessionId: number, 
   ).length;
 }
 
+/** How long an identical message from the same session counts as a retry. */
+export const REPEAT_WINDOW_MS = 2 * 60_000;
+
+/** The message a session just sent with the same kind and text, if any: a retry, not news. */
+export function findRepeat(
+  db: Db,
+  orchestratorId: string,
+  sessionId: number,
+  kind: WorkerMessageKind,
+  text: string,
+  now = Date.now(),
+): WorkerMessage | undefined {
+  const clean = cleanText(text);
+  return listMessages(db, orchestratorId).find(
+    (m) =>
+      m.direction === 'from_worker' &&
+      m.sessionId === sessionId &&
+      m.kind === kind &&
+      m.text === clean &&
+      now - Date.parse(m.at) < REPEAT_WINDOW_MS,
+  );
+}
+
 /** What the chat should hear about: undelivered worker messages, and questions still open. */
 export function inboxFor(db: Db, orchestratorId: string) {
   const all = listMessages(db, orchestratorId).filter((m) => m.direction === 'from_worker');

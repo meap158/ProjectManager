@@ -1332,6 +1332,23 @@ describe('worker messages and goals (PM-432, PM-433)', () => {
     t.db.close();
   });
 
+  it('posts a repeated worker message once, so a retried call adds nothing (PM-1547)', () => {
+    const t = setup();
+    t.sessions.push(worker({ cardId: null, cardKey: null, tailState: 'idle' }));
+    const first = t.chat.fromWorker(7, { kind: 'status', text: 'Done with stage 1' }) as {
+      messageId: number;
+    };
+    const again = t.chat.fromWorker(7, { kind: 'status', text: 'Done with stage 1' }) as {
+      messageId: number;
+    };
+    expect(again.messageId).toBe(first.messageId);
+    const other = t.chat.fromWorker(7, { kind: 'status', text: 'Stage 2' }) as {
+      messageId: number;
+    };
+    expect(other.messageId).not.toBe(first.messageId);
+    t.db.close();
+  });
+
   it('routes a worker message to its owner, then the last writer, then the narrowest scope (PM-572)', async () => {
     const t = setup();
     const broad = { ...t.instance, id: 'broad', name: 'Everything', projectIds: [] };

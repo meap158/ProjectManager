@@ -79,6 +79,7 @@ import {
   addMessage,
   inboxFor,
   orchestratorLine,
+  findRepeat,
   waitReason,
   lastContact,
   listMessages,
@@ -1554,6 +1555,15 @@ export class OrchestratorChat implements OrchestratorToolHost {
       fail(
         `You have sent ${WORKER_MESSAGES_PER_HOUR} messages this hour; keep working and put further notes on the card`,
       );
+    // A retried tool call (or a model repeating itself) must not post the same note twice (PM-1547).
+    const repeat = findRepeat(this.db, owner!.id, s!.id, input.kind, input.text);
+    if (repeat)
+      return {
+        sent: true,
+        messageId: repeat.id,
+        orchestrator: owner!.name,
+        note: 'The same message was already sent a moment ago; nothing new was posted.',
+      };
     const message = addMessage(this.db, {
       orchestratorId: owner!.id,
       sessionId: s!.id,
