@@ -68,6 +68,7 @@ export function CodexAccountsPanel({
   const importFileLabel = isClaude ? '.credentials.json' : 'auth.json';
   const [state, setState] = useState<CodexAccountsState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [panelError, setPanelError] = useState('');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const [reordering, setReordering] = useState(false);
   // Reorder motion (PM-529): displaced rows slide, the dragged row lifts, the dropped one settles.
@@ -206,10 +207,13 @@ export function CodexAccountsPanel({
         const next = await fn();
         setState(next);
         setNow(Date.now());
+        setPanelError('');
         onError('');
         return true;
       } catch (e) {
-        onError((e as Error).message);
+        const msg = (e as Error).message;
+        setPanelError(msg);
+        onError(msg);
         return false;
       } finally {
         ++revision.current;
@@ -306,6 +310,11 @@ export function CodexAccountsPanel({
         </span>
         {isClaude && <span className="meta">active: {activeLabel}</span>}
       </div>
+      {panelError && (
+        <div className="error-banner" role="alert" style={{ marginBottom: 8 }}>
+          {panelError}
+        </div>
+      )}
       <p
         className="faint"
         style={{
@@ -1019,7 +1028,7 @@ function SwitchForecast({ forecast: f, now }: { forecast: AccountSwitchForecast;
   let text: string;
   if (f.kind === 'off') text = 'At its limit, and automatic switching is off.';
   else if (f.kind === 'next')
-    text = `${f.atLimit ? 'At its limit' : `${f.left}% left`}. Next eligible account: ${f.name} (5-hour ${f.fiveHour}% left, weekly ${f.weekly}% left). Switching requires fresh quota and all Codex work to reach a safe idle point.`;
+    text = `${f.atLimit ? 'At its limit' : `${f.left}% left`}. Next eligible account: ${f.name} (5-hour ${f.fiveHour}% left, weekly ${f.weekly}% left). Switches automatically once fresh quota confirms the limit; idle or limit-blocked sessions restart immediately while active turns finish first.`;
   else if (Date.parse(f.at) <= time)
     text = f.current
       ? 'Its limit has reset: sessions waiting at the limit continue here once usage is checked again.'
