@@ -165,7 +165,9 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
           {busy
             ? 'Updating...'
             : a?.usageStatus === 'expired' && a.renewable
-              ? 'Access token expired; Grok may renew it, but a revoked refresh token requires browser sign-in. Automatic switching skips this login.'
+              ? isGrok
+                ? 'Access token expired; refreshing usage renews it via Grok unless the refresh token was revoked.'
+                : 'Access token expired; refreshing usage renews it via agy unless the refresh token was revoked.'
               : a?.usageStatus === 'expired'
                 ? `Login expired: sign in with ${isGrok ? 'grok' : 'agy'}, then save the login again`
                 : a?.usageStatus === 'unavailable'

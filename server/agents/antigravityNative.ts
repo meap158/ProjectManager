@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { usageIsFresh } from './accountPolicy.js';
+import { probeAntigravityCliUsage, type AntigravityCliProbe } from './antigravityCliUsage.js';
 import type { UsageWindow } from '../../shared/limits.js';
 import type {
   AntigravityAccount,
@@ -116,6 +117,7 @@ export class NativeAntigravityAccounts {
   }
   private readonly root: string;
   private readonly tokenFile: string;
+  private readonly cliUsage: AntigravityCliProbe | null;
   constructor(
     dataDir: string,
     private readonly home = os.homedir(),
@@ -129,9 +131,12 @@ export class NativeAntigravityAccounts {
       },
     },
     private readonly request: typeof fetch = fetch,
+    cliUsage?: AntigravityCliProbe | null,
   ) {
     this.root = path.join(dataDir, 'antigravity-accounts');
     this.tokenFile = path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    this.cliUsage =
+      cliUsage === undefined ? (request === fetch ? probeAntigravityCliUsage : null) : cliUsage;
   }
   private atomic(file: string, raw: string | Buffer) {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -203,7 +208,10 @@ export class NativeAntigravityAccounts {
     const meta = identity(raw);
     const cached = this.quota.get(meta.id);
     const report = cached?.owner === this.owner(raw) ? cached.account : null;
-    const expiry = parseAgyCredential(raw).token.expiry;
+    const parsed = parseAgyCredential(raw);
+    const expiry = parsed.token.expiry;
+    const renewable =
+      typeof parsed.token.refresh_token === 'string' && parsed.token.refresh_token.length > 0;
     const expired =
       !expiry || !Number.isFinite(Date.parse(expiry)) || Date.parse(expiry) <= Date.now();
     const generic =
@@ -224,6 +232,8 @@ export class NativeAntigravityAccounts {
         : report?.usageStatus === 'fresh' && !usageIsFresh(report.usage.updatedAt)
           ? 'stale'
           : (report?.usageStatus ?? 'not_loaded'),
+      ...(expired && renewable ? { renewable: true } : {}),
+      ...(!expired && report?.usageNote ? { usageNote: report.usageNote } : {}),
     };
   }
   private get pendingFile() {
@@ -449,113 +459,158 @@ export class NativeAntigravityAccounts {
         row.usageStatus = 'unavailable';
         let raw: string | null = null;
         try {
-          raw = active && identity(active).id === row.id ? active : this.decrypt(row.id);
+          const isActiveRow = Boolean(active && identity(active).id === row.id);
+          raw = isActiveRow && active ? active : this.decrypt(row.id);
           if (identity(raw).id !== row.id) throw new Error('Saved account identity mismatch.');
           const credential = parseAgyCredential(raw);
-          if (
-            !credential.token.access_token ||
-            !credential.token.expiry ||
-            !Number.isFinite(Date.parse(credential.token.expiry)) ||
-            Date.parse(credential.token.expiry) <= Date.now()
-          )
-            continue;
-          let project = 'default-cli-project';
-          const projectFile = path.join(
-            this.home,
-            '.gemini',
-            'antigravity-cli',
-            'cache',
-            'default_project_id.txt',
-          );
-          if (existsSync(projectFile))
-            project = readFileSync(projectFile, 'utf8').trim() || project;
-          const post = async (method: string, body: unknown) => {
-            const res = await this.request(
-              'https://daily-cloudcode-pa.googleapis.com/v1internal:' + method,
-              {
-                method: 'POST',
-                redirect: 'error',
-                signal: AbortSignal.timeout(15000),
-                headers: {
-                  Authorization: 'Bearer ' + credential.token.access_token,
-                  'Content-Type': 'application/json',
-                  'User-Agent': `antigravity/cli/1.4.5 (ProjectManager; os_type=${process.platform}; arch=${process.arch}; auth_method=consumer)`,
-                },
-                body: JSON.stringify(body),
-              },
-            );
-            if (!res.ok) throw new Error('Quota unavailable');
-            const text = await res.text();
-            if (text.length > 1024 * 1024) throw new Error('Quota response too large');
-            return JSON.parse(text) as Record<string, unknown>;
-          };
-          const assist = await post('loadCodeAssist', {
-            cloudaicompanionProject: project,
-            metadata: {
-              ideType: 'IDE_UNSPECIFIED',
-              platform: 'PLATFORM_UNSPECIFIED',
-              pluginType: 'GEMINI',
-              duetProject: project,
-            },
-          });
-          const summary = await post('retrieveUserQuotaSummary', { project });
-          const tier = assist.paidTier ?? assist.currentTier;
-          if (tier && typeof tier === 'object' && 'name' in tier && typeof tier.name === 'string')
-            row.plan = tier.name;
-          const groups = z
-            .object({
-              groups: z.array(
-                z.object({
-                  buckets: z.array(
-                    z.object({
-                      window: z.string().optional(),
-                      bucketId: z.string().optional(),
-                      remainingFraction: z.number().min(0).max(1).optional(),
-                      resetTime: z.string().optional(),
-                    }),
-                  ),
-                }),
-              ),
-            })
-            .parse(summary);
-          const windows = new Map<string, UsageWindow>();
-          for (const group of groups.groups)
-            for (const bucket of group.buckets) {
-              if (bucket.remainingFraction === undefined) continue;
-              const label = (bucket.window || bucket.bucketId || '').toLowerCase();
-              const key = /weekly|week/.test(label)
-                ? 'weekly'
-                : /5h|5-hour|five/.test(label)
-                  ? 'fiveHour'
-                  : null;
-              if (key) {
-                row.usage[key] = Math.max(
-                  row.usage[key] ?? 0,
-                  Math.round((1 - bucket.remainingFraction) * 100),
-                );
-                const usedPercent = (1 - bucket.remainingFraction) * 100;
-                if (!windows.has(key) || usedPercent > windows.get(key)!.usedPercent)
-                  windows.set(key, {
-                    label: key === 'weekly' ? 'Weekly' : '5-hour',
-                    windowMinutes: key === 'weekly' ? 10080 : 300,
-                    usedPercent,
-                    resetsAt:
-                      bucket.resetTime && Number.isFinite(Date.parse(bucket.resetTime))
-                        ? new Date(bucket.resetTime).toISOString()
-                        : null,
-                  });
+          if (this.cliUsage) {
+            const probe = await this.cliUsage(raw);
+            if (probe.renewedRaw) {
+              try {
+                if (identity(probe.renewedRaw).id === row.id) {
+                  if (savedIds.has(row.id)) {
+                    this.atomic(
+                      path.join(this.root, row.id + '.enc'),
+                      this.encrypt(probe.renewedRaw),
+                    );
+                  }
+                  if (isActiveRow) {
+                    const liveNow = await this.current();
+                    if (liveNow && this.owner(liveNow) === this.owner(raw)) {
+                      await this.store.write(probe.renewedRaw);
+                      this.atomic(this.tokenFile, probe.renewedRaw);
+                    }
+                  }
+                  raw = probe.renewedRaw;
+                }
+              } catch {
+                // Keep original credential if renewed payload is malformed or store write fails.
               }
             }
-          row.usage.updatedAt = new Date().toISOString();
-          row.limits = windows.size
-            ? {
-                providerId: 'antigravity',
-                source: 'Antigravity quota service',
-                asOf: row.usage.updatedAt,
-                windows: [...windows.values()],
+            if (probe.status === 'fresh') {
+              row.usage = probe.usage ?? {
+                fiveHour: null,
+                weekly: null,
+                updatedAt: new Date().toISOString(),
+              };
+              row.limits = probe.limits ?? null;
+              row.usageStatus = 'fresh';
+              delete row.renewable;
+              delete row.usageNote;
+            } else if (probe.status === 'expired') {
+              row.usageStatus = 'expired';
+              delete row.usageNote;
+            } else {
+              row.usageStatus = 'unavailable';
+              if (probe.usageNote) row.usageNote = probe.usageNote;
+              else delete row.usageNote;
+            }
+          } else {
+            if (
+              !credential.token.access_token ||
+              !credential.token.expiry ||
+              !Number.isFinite(Date.parse(credential.token.expiry)) ||
+              Date.parse(credential.token.expiry) <= Date.now()
+            )
+              continue;
+            let project = 'default-cli-project';
+            const projectFile = path.join(
+              this.home,
+              '.gemini',
+              'antigravity-cli',
+              'cache',
+              'default_project_id.txt',
+            );
+            if (existsSync(projectFile))
+              project = readFileSync(projectFile, 'utf8').trim() || project;
+            const post = async (method: string, body: unknown) => {
+              const res = await this.request(
+                'https://daily-cloudcode-pa.googleapis.com/v1internal:' + method,
+                {
+                  method: 'POST',
+                  redirect: 'error',
+                  signal: AbortSignal.timeout(15000),
+                  headers: {
+                    Authorization: 'Bearer ' + credential.token.access_token,
+                    'Content-Type': 'application/json',
+                    'User-Agent': `antigravity/cli/1.4.5 (ProjectManager; os_type=${process.platform}; arch=${process.arch}; auth_method=consumer)`,
+                  },
+                  body: JSON.stringify(body),
+                },
+              );
+              if (!res.ok) throw new Error('Quota unavailable');
+              const text = await res.text();
+              if (text.length > 1024 * 1024) throw new Error('Quota response too large');
+              return JSON.parse(text) as Record<string, unknown>;
+            };
+            const assist = await post('loadCodeAssist', {
+              cloudaicompanionProject: project,
+              metadata: {
+                ideType: 'IDE_UNSPECIFIED',
+                platform: 'PLATFORM_UNSPECIFIED',
+                pluginType: 'GEMINI',
+                duetProject: project,
+              },
+            });
+            const summary = await post('retrieveUserQuotaSummary', { project });
+            const tier = assist.paidTier ?? assist.currentTier;
+            if (tier && typeof tier === 'object' && 'name' in tier && typeof tier.name === 'string')
+              row.plan = tier.name;
+            const groups = z
+              .object({
+                groups: z.array(
+                  z.object({
+                    buckets: z.array(
+                      z.object({
+                        window: z.string().optional(),
+                        bucketId: z.string().optional(),
+                        remainingFraction: z.number().min(0).max(1).optional(),
+                        resetTime: z.string().optional(),
+                      }),
+                    ),
+                  }),
+                ),
+              })
+              .parse(summary);
+            const windows = new Map<string, UsageWindow>();
+            for (const group of groups.groups)
+              for (const bucket of group.buckets) {
+                if (bucket.remainingFraction === undefined) continue;
+                const label = (bucket.window || bucket.bucketId || '').toLowerCase();
+                const key = /weekly|week/.test(label)
+                  ? 'weekly'
+                  : /5h|5-hour|five/.test(label)
+                    ? 'fiveHour'
+                    : null;
+                if (key) {
+                  row.usage[key] = Math.max(
+                    row.usage[key] ?? 0,
+                    Math.round((1 - bucket.remainingFraction) * 100),
+                  );
+                  const usedPercent = (1 - bucket.remainingFraction) * 100;
+                  if (!windows.has(key) || usedPercent > windows.get(key)!.usedPercent)
+                    windows.set(key, {
+                      label: key === 'weekly' ? 'Weekly' : '5-hour',
+                      windowMinutes: key === 'weekly' ? 10080 : 300,
+                      usedPercent,
+                      resetsAt:
+                        bucket.resetTime && Number.isFinite(Date.parse(bucket.resetTime))
+                          ? new Date(bucket.resetTime).toISOString()
+                          : null,
+                    });
+                }
               }
-            : null;
-          row.usageStatus = 'fresh';
+            row.usage.updatedAt = new Date().toISOString();
+            row.limits = windows.size
+              ? {
+                  providerId: 'antigravity',
+                  source: 'Antigravity quota service',
+                  asOf: row.usage.updatedAt,
+                  windows: [...windows.values()],
+                }
+              : null;
+            row.usageStatus = 'fresh';
+          }
         } catch {
           /* Failed quota stays unavailable, never another account's cached value. */
         }

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { NativeAntigravityAccounts } from './antigravityNative.js';
+import { parseAgyUsageOutput } from './antigravityCliUsage.js';
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -336,4 +337,113 @@ it('keeps a saved snapshot current when agy renews its token', async () => {
   const saved = await service.state();
   expect(saved.accounts).toHaveLength(1);
   expect(saved.accounts[0]!.usageStatus).not.toBe('expired');
+});
+
+it('renews an expired saved Antigravity account via isolated CLI usage probe and persists the fresh token', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-cli-renew-'));
+  dirs.push(root);
+  const activeRaw = credential('active@example.com');
+  const expiredDoc = JSON.parse(credential('saved@example.com'));
+  expiredDoc.token.expiry = '2020-01-01T00:00:00Z';
+  const expiredSavedRaw = JSON.stringify(expiredDoc);
+  const renewedSavedRaw = credential('saved@example.com');
+
+  let live: string | null = activeRaw;
+  const store = {
+    read: vi.fn(async () => live),
+    write: vi.fn(async (raw: string) => {
+      live = raw;
+    }),
+  };
+  const cliUsage = vi.fn(async (raw: string) => {
+    const isSaved = raw.includes('saved@example.com');
+    const nowIso = new Date().toISOString();
+    return {
+      status: 'fresh' as const,
+      ...(isSaved ? { renewedRaw: renewedSavedRaw } : {}),
+      usage: { fiveHour: isSaved ? 35 : 10, weekly: isSaved ? 60 : 20, updatedAt: nowIso },
+      limits: {
+        providerId: 'antigravity',
+        source: 'Antigravity CLI',
+        asOf: nowIso,
+        windows: [
+          {
+            label: '5-hour',
+            windowMinutes: 300,
+            usedPercent: isSaved ? 35 : 10,
+            resetsAt: '2099-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    };
+  });
+
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+    fetch,
+    cliUsage,
+  );
+  const imported = await service.import(expiredSavedRaw, 'Secondary');
+  const savedId = imported.accounts[0]!.id;
+  // Before refresh, expired token with refresh_token is marked renewable.
+  expect(imported.accounts[0]).toMatchObject({ usageStatus: 'expired', renewable: true });
+
+  const refreshed = await service.refresh();
+  const saved = refreshed.accounts.find((a) => a.id === savedId)!;
+  expect(cliUsage).toHaveBeenCalledTimes(2);
+  expect(saved.usageStatus).toBe('fresh');
+  expect(saved.renewable).toBeUndefined();
+  expect(saved.usage).toMatchObject({ fiveHour: 35, weekly: 60 });
+  // Active store was not overwritten while refreshing the inactive saved account.
+  expect(live).toBe(activeRaw);
+  // Switching to the saved account writes the renewed token, not the expired one.
+  await service.switch(savedId);
+  expect(store.write).toHaveBeenCalledWith(renewedSavedRaw);
+});
+
+it('parses agy usage --json output and skips disabled buckets', () => {
+  const sample = JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini',
+            buckets: [
+              {
+                id: 'gemini-5h',
+                window: '5h',
+                remaining_fraction: 0.7,
+                reset_time: '2099-01-01T00:00:00Z',
+              },
+              {
+                id: 'gemini-weekly',
+                window: 'weekly',
+                remaining_fraction: 0.4,
+                reset_time: '2099-01-07T00:00:00Z',
+              },
+              {
+                id: 'disabled-bucket',
+                window: '5h',
+                remaining_fraction: 0,
+                disabled: true,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const parsed = parseAgyUsageOutput(sample, Date.UTC(2026, 11, 13));
+  expect(parsed?.usage).toMatchObject({ fiveHour: 30, weekly: 60 });
+  expect(parsed?.limits?.windows).toHaveLength(2);
+  expect(parsed?.limits?.windows[0]).toMatchObject({
+    label: '5-hour',
+    windowMinutes: 300,
+    usedPercent: 30,
+    resetsAt: '2099-01-01T00:00:00.000Z',
+  });
 });

@@ -379,3 +379,78 @@ it('marks an expired access token with a refresh token as renewable, not lost (P
   expect(account.usageStatus).toBe('expired');
   expect(account.renewable).toBe(true);
 });
+
+it('renews an expired saved Grok account via isolated CLI probe without disturbing the active CLI login', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pm-grok-renew-'));
+  dirs.push(dir);
+  const home = path.join(dir, 'home');
+  mkdirSync(home);
+  const file = path.join(home, 'auth.json');
+  const data = path.join(dir, 'data');
+
+  const activeRaw = auth('active@example.com', 'access-active');
+  const expiredSavedRaw = auth(
+    'saved@example.com',
+    'access-old',
+    'team-a',
+    'https://auth.x.ai',
+    '2020-01-01T00:00:00Z',
+  );
+  const renewedSavedRaw = auth(
+    'saved@example.com',
+    'access-renewed',
+    'team-a',
+    'https://auth.x.ai',
+    '2099-01-01T00:00:00Z',
+  );
+  writeFileSync(file, activeRaw);
+
+  const request = vi.fn(
+    async (url: string | URL | Request) =>
+      new Response(
+        JSON.stringify(
+          String(url).includes('/billing')
+            ? billing(15)
+            : { subscription_tier_display: 'SuperGrok' },
+        ),
+      ),
+  );
+  const cliProbe = vi.fn(async () => ({
+    status: 'fresh' as const,
+    renewedRaw: renewedSavedRaw,
+    billing: billing(42),
+    plan: 'SuperGrok Heavy',
+  }));
+
+  const service = new GrokAccounts(data, home, request as typeof fetch, cliProbe);
+  const savedId = (await service.import(expiredSavedRaw, 'Backup')).accounts[0]!.id;
+
+  const refreshed = await service.refresh();
+  const saved = refreshed.accounts.find((a) => a.id === savedId)!;
+  expect(cliProbe).toHaveBeenCalledTimes(1);
+  expect(saved.usageStatus).toBe('fresh');
+  expect(saved.renewable).toBeUndefined();
+  expect(saved.limits?.windows[0]?.usedPercent).toBe(42);
+  expect(saved.plan).toBe('SuperGrok Heavy');
+  // Live ~/.grok/auth.json stayed on active@example.com.
+  expect(readFileSync(file, 'utf8')).toBe(activeRaw);
+  // Switching to the saved account now writes the renewed token, not the expired one.
+  await service.switch(savedId);
+  expect(readFileSync(file, 'utf8')).toBe(renewedSavedRaw);
+});
+
+it('preserves identity when auth.json has extra non-xAI keys alongside one xAI login', () => {
+  const withMeta = JSON.stringify({
+    version: 2,
+    'https://auth.x.ai::acct-1': {
+      email: 'a@example.com',
+      key: 'access-a',
+      user_id: 'user-1',
+      team_id: 'team-a',
+      auth_mode: 'oauth',
+      expires_at: '2099-01-01T00:00:00Z',
+      refresh_token: 'refresh-a',
+    },
+  });
+  expect(parseGrokAuth(withMeta).identity).toEqual(['https://auth.x.ai', 'user-1', 'team-a']);
+});

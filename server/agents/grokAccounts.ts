@@ -15,6 +15,7 @@ import { z } from 'zod';
 import type { NativeAccount, NativeAccountsState } from '../../shared/nativeAccounts.js';
 import type { ProviderLimits } from '../../shared/limits.js';
 import { ACCOUNT_USAGE_MAX_AGE_MS, usageIsFresh } from './accountPolicy.js';
+import { probeGrokCliUsage, type GrokCliProbe } from './grokCliUsage.js';
 
 const MAX_AUTH = 64 * 1024;
 const MAX_AGE = ACCOUNT_USAGE_MAX_AGE_MS;
@@ -44,6 +45,20 @@ export function parseGrokAuth(raw: string) {
   } catch {
     throw new GrokAccountError('Invalid Grok credential JSON.');
   }
+  let matched: {
+    id: string;
+    identity: [string, string, string] | null;
+    principal: string;
+    origin: string;
+    team: string;
+    email: string;
+    token: string;
+    expiry: string | null;
+    renewable: boolean;
+    raw: string;
+    fingerprint: string;
+  } | null = null;
+  let xaiEntryCount = 0;
   for (const origin of ['https://auth.x.ai', 'https://accounts.x.ai'])
     for (const [issuer, value] of Object.entries(input)) {
       let parsed: URL;
@@ -61,6 +76,8 @@ export function parseGrokAuth(raw: string) {
       if (!entry.success) continue;
       const e = entry.data;
       if (e.auth_mode && !/oauth|oidc/i.test(e.auth_mode)) continue;
+      xaiEntryCount++;
+      if (matched) continue;
       let claims: Record<string, unknown> = {};
       try {
         claims = z
@@ -90,9 +107,12 @@ export function parseGrokAuth(raw: string) {
           ? new Date(claims.exp * 1000).toISOString()
           : null);
       const refreshToken = (e as Record<string, unknown>).refresh_token;
-      return {
+      matched = {
         id,
-        identity: principal && Object.keys(input).length === 1 ? [origin, principal, team] : null,
+        identity: null,
+        principal,
+        origin,
+        team,
         email,
         token: e.key,
         expiry,
@@ -102,6 +122,21 @@ export function parseGrokAuth(raw: string) {
         fingerprint: createHash('sha256').update(raw).digest('hex'),
       };
     }
+  if (matched) {
+    return {
+      id: matched.id,
+      identity:
+        matched.principal && xaiEntryCount === 1
+          ? ([matched.origin, matched.principal, matched.team] as [string, string, string])
+          : null,
+      email: matched.email,
+      token: matched.token,
+      expiry: matched.expiry,
+      renewable: matched.renewable,
+      raw: matched.raw,
+      fingerprint: matched.fingerprint,
+    };
+  }
   throw new GrokAccountError(
     'No supported Grok OIDC login found. Sign in with grok login or import its auth.json.',
   );
@@ -151,13 +186,17 @@ export class GrokAccounts {
   private signedOut = false;
   private loginRefresh?: NonNullable<NativeAccountsState['loginRefresh']>;
   private quota = new Map<string, { fingerprint: string; account: NativeAccount }>();
+  private readonly cliProbe: GrokCliProbe | null;
   constructor(
     dataDir: string,
     home = grokHome(),
     private readonly request: typeof fetch = fetch,
+    cliProbe?: GrokCliProbe | null,
   ) {
     this.root = path.join(dataDir, 'grok-accounts');
     this.authFile = path.join(home, 'auth.json');
+    this.cliProbe =
+      cliProbe === undefined ? (request === fetch ? probeGrokCliUsage : null) : cliProbe;
   }
   private read(file: string) {
     if (statSync(file).size > MAX_AUTH)
@@ -506,6 +545,102 @@ export class GrokAccounts {
     }
     return JSON.parse(Buffer.concat(parts).toString()) as unknown;
   }
+  private applyBilling(account: NativeAccount, rawBilling: unknown) {
+    const billing = z
+      .object({
+        config: z.object({
+          // Absent for accounts with no credit allowance (PM-525): the reply is still valid.
+          creditUsagePercent: z.number().finite().min(0).max(100).optional(),
+          onDemandCap: z.object({ val: z.number().finite().min(0) }).optional(),
+          onDemandUsed: z.object({ val: z.number().finite().min(0) }).optional(),
+          currentPeriod: z
+            .object({ type: z.string().optional(), end: z.string().optional() })
+            .optional(),
+          billingPeriodEnd: z.string().optional(),
+        }),
+      })
+      .parse(rawBilling);
+    const asOf = new Date().toISOString();
+    const period = billing.config.currentPeriod?.type ?? '';
+    const labels: Record<string, string> = {
+      USAGE_PERIOD_TYPE_WEEKLY: 'Weekly',
+      USAGE_PERIOD_TYPE_MONTHLY: 'Monthly',
+      USAGE_PERIOD_TYPE_DAILY: 'Daily',
+    };
+    const reset = billing.config.currentPeriod?.end ?? billing.config.billingPeriodEnd;
+    const minutes =
+      period === 'USAGE_PERIOD_TYPE_WEEKLY'
+        ? 10080
+        : period === 'USAGE_PERIOD_TYPE_DAILY'
+          ? 1440
+          : 0;
+    // The credit percentage when Grok reports one; else spend against an on-demand cap;
+    // else the account has no credit allowance to measure (PM-525).
+    const cap = billing.config.onDemandCap?.val ?? 0;
+    const usedPercent =
+      billing.config.creditUsagePercent ??
+      (cap > 0 ? Math.min(100, ((billing.config.onDemandUsed?.val ?? 0) / cap) * 100) : null);
+    account.limits =
+      usedPercent === null
+        ? null
+        : ({
+            providerId: 'grok',
+            source: 'Grok billing service',
+            asOf,
+            windows: [
+              {
+                label:
+                  billing.config.creditUsagePercent === undefined
+                    ? 'On-demand'
+                    : (labels[period] ?? 'Credits'),
+                windowMinutes: minutes,
+                usedPercent,
+                resetsAt:
+                  reset && Number.isFinite(Date.parse(reset))
+                    ? new Date(reset).toISOString()
+                    : null,
+              },
+            ],
+          } satisfies ProviderLimits);
+    account.usage = {
+      fiveHour: null,
+      weekly: period === 'USAGE_PERIOD_TYPE_WEEKLY' ? usedPercent : null,
+      updatedAt: asOf,
+    };
+    account.usageStatus = 'fresh';
+    delete account.renewable;
+    if (usedPercent === null)
+      account.usageNote =
+        'Grok reports no credit allowance for this account (no subscription or prepaid credits)';
+  }
+  private persistRenewed(
+    original: ReturnType<typeof parseGrokAuth>,
+    renewedRaw: string,
+    isSaved: boolean,
+    isCurrent: boolean,
+  ): ReturnType<typeof parseGrokAuth> {
+    const renewed = parseGrokAuth(renewedRaw);
+    if (renewed.id !== original.id) return original;
+    if (
+      original.identity &&
+      renewed.identity &&
+      original.identity.some((part, index) => part !== renewed.identity![index])
+    )
+      return original;
+    if (isSaved) {
+      this.writeEncrypted(path.join(this.root, original.id + '.enc'), renewed.raw);
+    }
+    if (isCurrent) {
+      try {
+        if (this.current()?.fingerprint === original.fingerprint) {
+          this.atomic(this.authFile, renewed.raw);
+        }
+      } catch {
+        // Never overwrite an unreadable or changed live file.
+      }
+    }
+    return renewed;
+  }
   async refresh(onlyId?: string) {
     return this.exclusive(async () => {
       if (onlyId && onlyId !== 'default') validId.parse(onlyId);
@@ -526,7 +661,10 @@ export class GrokAccounts {
               this.quota.delete(row.id);
             }
           }
-      for (const auth of targets.values()) {
+      for (const initialAuth of targets.values()) {
+        let auth = initialAuth;
+        const isSaved = rows.some((a) => a.id === auth.id);
+        const isCurrent = current?.id === auth.id;
         const account = this.account(
           auth,
           rows.find((a) => a.id === auth.id),
@@ -536,88 +674,84 @@ export class GrokAccounts {
         account.usageStatus = 'unavailable';
         delete account.usageNote;
         try {
-          if (
-            auth.expiry &&
-            (!Number.isFinite(Date.parse(auth.expiry)) || Date.parse(auth.expiry) <= Date.now())
-          )
-            throw new GrokAccountError('expired');
-          const billing = z
-            .object({
-              config: z.object({
-                // Absent for accounts with no credit allowance (PM-525): the reply is still valid.
-                creditUsagePercent: z.number().finite().min(0).max(100).optional(),
-                onDemandCap: z.object({ val: z.number().finite().min(0) }).optional(),
-                onDemandUsed: z.object({ val: z.number().finite().min(0) }).optional(),
-                currentPeriod: z
-                  .object({ type: z.string().optional(), end: z.string().optional() })
-                  .optional(),
-                billingPeriodEnd: z.string().optional(),
-              }),
-            })
-            .parse(
-              await this.json(
+          const isExpired =
+            auth.expiry !== null &&
+            (!Number.isFinite(Date.parse(auth.expiry)) || Date.parse(auth.expiry) <= Date.now());
+          const renewViaCli = async () => {
+            if (!auth.renewable || !this.cliProbe) throw new GrokAccountError('expired');
+            const probe = await this.cliProbe(auth.raw);
+            if (probe.renewedRaw) {
+              try {
+                auth = this.persistRenewed(auth, probe.renewedRaw, isSaved, isCurrent);
+              } catch {
+                // Keep original auth if renewed payload is malformed.
+              }
+            }
+            if (probe.status === 'fresh' && probe.billing !== undefined) {
+              this.applyBilling(account, probe.billing);
+              if (probe.plan) account.plan = probe.plan;
+              else {
+                try {
+                  const settings = z
+                    .object({ subscription_tier_display: z.string().max(160) })
+                    .parse(
+                      await this.json('https://cli-chat-proxy.grok.com/v1/settings', auth.token),
+                    );
+                  account.plan = settings.subscription_tier_display;
+                } catch {
+                  /* Optional plan metadata. */
+                }
+              }
+              return true;
+            }
+            if (auth.fingerprint !== initialAuth.fingerprint) {
+              return false;
+            }
+            throw new GrokAccountError(probe.status === 'expired' ? 'expired' : 'unavailable');
+          };
+          let handledByCli = false;
+          if (isExpired) {
+            handledByCli = await renewViaCli();
+          }
+          if (!handledByCli) {
+            try {
+              const rawBilling = await this.json(
                 'https://cli-chat-proxy.grok.com/v1/billing?format=credits',
                 auth.token,
-              ),
-            );
-          const asOf = new Date().toISOString();
-          const period = billing.config.currentPeriod?.type ?? '';
-          const labels: Record<string, string> = {
-            USAGE_PERIOD_TYPE_WEEKLY: 'Weekly',
-            USAGE_PERIOD_TYPE_MONTHLY: 'Monthly',
-            USAGE_PERIOD_TYPE_DAILY: 'Daily',
-          };
-          const reset = billing.config.currentPeriod?.end ?? billing.config.billingPeriodEnd;
-          const minutes =
-            period === 'USAGE_PERIOD_TYPE_WEEKLY'
-              ? 10080
-              : period === 'USAGE_PERIOD_TYPE_DAILY'
-                ? 1440
-                : 0;
-          // The credit percentage when Grok reports one; else spend against an on-demand cap;
-          // else the account has no credit allowance to measure (PM-525).
-          const cap = billing.config.onDemandCap?.val ?? 0;
-          const usedPercent =
-            billing.config.creditUsagePercent ??
-            (cap > 0 ? Math.min(100, ((billing.config.onDemandUsed?.val ?? 0) / cap) * 100) : null);
-          account.limits =
-            usedPercent === null
-              ? null
-              : ({
-                  providerId: 'grok',
-                  source: 'Grok billing service',
-                  asOf,
-                  windows: [
-                    {
-                      label:
-                        billing.config.creditUsagePercent === undefined
-                          ? 'On-demand'
-                          : (labels[period] ?? 'Credits'),
-                      windowMinutes: minutes,
-                      usedPercent,
-                      resetsAt:
-                        reset && Number.isFinite(Date.parse(reset))
-                          ? new Date(reset).toISOString()
-                          : null,
-                    },
-                  ],
-                } satisfies ProviderLimits);
-          account.usage = {
-            fiveHour: null,
-            weekly: period === 'USAGE_PERIOD_TYPE_WEEKLY' ? usedPercent : null,
-            updatedAt: asOf,
-          };
-          account.usageStatus = 'fresh';
-          if (usedPercent === null)
-            account.usageNote =
-              'Grok reports no credit allowance for this account (no subscription or prepaid credits)';
-          try {
-            const settings = z
-              .object({ subscription_tier_display: z.string().max(160) })
-              .parse(await this.json('https://cli-chat-proxy.grok.com/v1/settings', auth.token));
-            account.plan = settings.subscription_tier_display;
-          } catch {
-            /* Billing remains valid when optional plan metadata is unavailable. */
+              );
+              this.applyBilling(account, rawBilling);
+            } catch (err) {
+              if (
+                err instanceof GrokAccountError &&
+                err.message === 'expired' &&
+                !isExpired &&
+                auth.renewable &&
+                this.cliProbe
+              ) {
+                const cliDone = await renewViaCli();
+                if (!cliDone) {
+                  const rawBilling = await this.json(
+                    'https://cli-chat-proxy.grok.com/v1/billing?format=credits',
+                    auth.token,
+                  );
+                  this.applyBilling(account, rawBilling);
+                }
+              } else {
+                throw err;
+              }
+            }
+            if (!account.plan) {
+              try {
+                const settings = z
+                  .object({ subscription_tier_display: z.string().max(160) })
+                  .parse(
+                    await this.json('https://cli-chat-proxy.grok.com/v1/settings', auth.token),
+                  );
+                account.plan = settings.subscription_tier_display;
+              } catch {
+                /* Billing remains valid when optional plan metadata is unavailable. */
+              }
+            }
           }
         } catch (error) {
           account.usageStatus =
@@ -625,7 +759,7 @@ export class GrokAccounts {
         }
         // External changes to this credential invalidate a pending response.
         const latest = this.current();
-        if (current?.id === auth.id && latest?.fingerprint !== auth.fingerprint) continue;
+        if (isCurrent && latest?.fingerprint !== auth.fingerprint) continue;
         this.quota.set(auth.id, { fingerprint: auth.fingerprint, account });
       }
       if (!onlyId) this.lastRefresh = Date.now();
