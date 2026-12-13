@@ -1514,11 +1514,13 @@ export class OrchestratorChat implements OrchestratorToolHost {
     const brief = (m: WorkerMessage) => ({
       id: m.id,
       kind: m.kind,
-      sessionId: m.sessionId,
-      session: sessionLabel({
-        id: m.sessionId,
-        name: this.supervisor.getSession(m.sessionId)?.name,
-      }),
+      ...(m.runId ? { runId: m.runId } : { sessionId: m.sessionId }),
+      session: m.runId
+        ? `run ${m.runId}`
+        : sessionLabel({
+            id: m.sessionId,
+            name: this.supervisor.getSession(m.sessionId)?.name,
+          }),
       cardId: m.cardId,
       at: m.at,
       text: m.text,
@@ -1552,7 +1554,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
     if (owner!.strategy === 'observe')
       fail(`The orchestrator "${owner!.name}" is Watch only; write your note on the card instead`);
     // A retried tool call (or a model repeating itself) must not post the same note twice (PM-1547).
-    const repeat = findRepeat(this.db, owner!.id, s!.id, input.kind, input.text);
+    const repeat = findRepeat(this.db, owner!.id, { sessionId: s!.id }, input.kind, input.text);
     if (repeat)
       return {
         sent: true,
@@ -1560,7 +1562,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
         orchestrator: owner!.name,
         note: 'The same message was already sent a moment ago; nothing new was posted.',
       };
-    if (sentLastHour(this.db, owner!.id, s!.id) >= WORKER_MESSAGES_PER_HOUR)
+    if (sentLastHour(this.db, owner!.id, { sessionId: s!.id }) >= WORKER_MESSAGES_PER_HOUR)
       fail(
         `You have sent ${WORKER_MESSAGES_PER_HOUR} messages this hour; keep working and put further notes on the card`,
       );
@@ -1587,6 +1589,71 @@ export class OrchestratorChat implements OrchestratorToolHost {
         input.kind === 'question'
           ? 'The answer is typed into this session when you are idle. Carry on with what you can meanwhile, or finish your turn and wait if you are blocked.'
           : 'Delivered to the orchestrator; no reply is expected.',
+    };
+  }
+
+  /**
+   * A run writes to the orchestrator that dispatched it (PM-1547). Runs are one-shot, so no
+   * question: nothing could answer it. The sender is the run the board grant belongs to.
+   */
+  fromRun(runId: number, args: Record<string, unknown>) {
+    const input = z
+      .object({
+        kind: z.enum(['question', 'handoff', 'blocked', 'status']),
+        text: z.string().trim().min(1).max(2000),
+      })
+      .strict()
+      .parse(args);
+    if (input.kind === 'question')
+      fail(
+        'A run cannot ask a question: nothing can answer it while it runs. Put it on your card with add_note, or finish and say what you need',
+      );
+    const run = this.supervisor.getRun(runId);
+    if (!run) fail('This run was not found');
+    const instances = this.service.state().instances;
+    const owner =
+      instances.find((i) => i.id === run!.orchestratorId) ??
+      instances
+        .filter((i) => i.projectIds.length === 0 || i.projectIds.includes(run!.projectId))
+        .sort((a, b) => (a.projectIds.length || 1e9) - (b.projectIds.length || 1e9))[0];
+    if (!owner)
+      fail('No orchestrator looks after this project; write your note on the card instead');
+    if (owner!.strategy === 'observe')
+      fail(`The orchestrator "${owner!.name}" is Watch only; write your note on the card instead`);
+    const from = { sessionId: 0, runId };
+    const repeat = findRepeat(this.db, owner!.id, from, input.kind, input.text);
+    if (repeat)
+      return {
+        sent: true,
+        messageId: repeat.id,
+        orchestrator: owner!.name,
+        note: 'The same message was already sent a moment ago; nothing new was posted.',
+      };
+    if (sentLastHour(this.db, owner!.id, from) >= WORKER_MESSAGES_PER_HOUR)
+      fail(
+        `You have sent ${WORKER_MESSAGES_PER_HOUR} messages this hour; put further notes on the card`,
+      );
+    const message = addMessage(this.db, {
+      orchestratorId: owner!.id,
+      sessionId: 0,
+      runId,
+      cardId: run!.cardId ?? null,
+      direction: 'from_worker',
+      kind: input.kind,
+      text: input.text,
+    });
+    this.record(
+      owner!.id,
+      `worker-${input.kind}`,
+      `#${message.id} from run ${runId}: ${input.text.slice(0, 160)}`,
+      run!.cardId ?? undefined,
+      input.text,
+    );
+    return {
+      sent: true,
+      messageId: message.id,
+      orchestrator: owner!.name,
+      note: 'Delivered to the orchestrator; no reply will come to a run.',
     };
   }
 
@@ -2632,6 +2699,10 @@ ${detail.body.slice(0, 3000)}`,
         (m) => m.id === input.messageId && m.direction === 'from_worker',
       );
       if (!original) fail(`No message #${input.messageId} from your workers`);
+      if (original!.runId)
+        fail(
+          `Message #${input.messageId} came from run ${original!.runId}, a one-shot process with no prompt to answer; put what it needs on its card, or start a session for it`,
+        );
       const s = this.supervisor.getSession(original!.sessionId);
       if (!s || s.status !== 'running')
         fail(

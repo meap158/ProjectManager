@@ -66,7 +66,7 @@ export const BOARD_TOOLS = [
   {
     name: 'message_orchestrator',
     description:
-      'Write to the orchestrator that looks after this project (PM-432, PM-572): the one that handed you your card, supervises you or last wrote to you, otherwise the one scoped to this project. question (you need a decision or information; the answer is typed in here when you are idle), handoff (part of the work belongs to someone else, or you finished a stage), blocked (you cannot go on, and why), or status (progress worth knowing). A few an hour; routine progress goes on the card with add_note.',
+      'Write to the orchestrator that looks after this project (PM-432, PM-572): the one that handed you your card, supervises you or last wrote to you, otherwise the one scoped to this project. question (you need a decision or information; the answer is typed in here when you are idle; a one-shot run cannot ask, so put it on the card), handoff (part of the work belongs to someone else, or you finished a stage), blocked (you cannot go on, and why), or status (progress worth knowing). A few an hour; routine progress goes on the card with add_note.',
     inputSchema: {
       ...object,
       properties: {
@@ -419,6 +419,8 @@ export interface OrchestratorToolHost {
   tools: unknown[];
   /** A worker session's message to the orchestrator that owns it (PM-432). */
   fromWorker?(sessionId: number, args: Record<string, unknown>): unknown;
+  /** A run's message to the orchestrator that dispatched it (PM-1547): no questions. */
+  fromRun?(runId: number, args: Record<string, unknown>): unknown;
   call(
     orchestratorId: string,
     sessionId: number,
@@ -505,9 +507,10 @@ export function registerBoardMcp(
       }
       // Messages to the owning orchestrator (PM-432): sessions only, the sender is this grant.
       if (call.name === 'message_orchestrator') {
-        if (owner.kind !== 'session' || !orchestratorTools?.fromWorker)
-          throw new Error('Only a CLI session can message its orchestrator');
-        const value = orchestratorTools.fromWorker(owner.id, call.arguments);
+        const send =
+          owner.kind === 'session' ? orchestratorTools?.fromWorker : orchestratorTools?.fromRun;
+        if (!send) throw new Error('Messaging the orchestrator is not available here');
+        const value = send.call(orchestratorTools, owner.id, call.arguments);
         return reply({ content: [{ type: 'text', text: JSON.stringify(value) }] });
       }
       // SOPs (PM-316): this session's own project only; needs no card.

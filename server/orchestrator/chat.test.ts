@@ -1354,6 +1354,37 @@ describe('worker messages and goals (PM-432, PM-433)', () => {
     t.db.close();
   });
 
+  it('lets a run report status but not ask a question, and never answers it (PM-1547)', async () => {
+    const t = setup();
+    (t.supervisor as unknown as { getRun: unknown }).getRun = () => ({
+      id: 90,
+      projectId: t.a,
+      cardId: null,
+      orchestratorId: 'master-1',
+    });
+    expect(() => t.chat.fromRun(90, { kind: 'question', text: 'Which branch?' })).toThrow(
+      /cannot ask a question/,
+    );
+    const sent = t.chat.fromRun(90, { kind: 'blocked', text: 'Disk full' }) as {
+      messageId: number;
+      orchestrator: string;
+    };
+    expect(sent.orchestrator).toBe('Games');
+    // A retry posts once, and a session with the same text is a different sender.
+    expect(
+      (t.chat.fromRun(90, { kind: 'blocked', text: 'Disk full' }) as { messageId: number })
+        .messageId,
+    ).toBe(sent.messageId);
+    const note = (await t.call('overview', {})) as {
+      workerMessages: { new: { runId?: number; session: string }[] };
+    };
+    expect(note.workerMessages.new[0]).toMatchObject({ runId: 90, session: 'run 90' });
+    await expect(t.call('reply_worker', { messageId: sent.messageId, text: 'ok' })).rejects.toThrow(
+      /one-shot process/,
+    );
+    t.db.close();
+  });
+
   it('routes a worker message to its owner, then the last writer, then the narrowest scope (PM-572)', async () => {
     const t = setup();
     const broad = { ...t.instance, id: 'broad', name: 'Everything', projectIds: [] };
