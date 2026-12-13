@@ -79,6 +79,7 @@ import {
   addMessage,
   inboxFor,
   orchestratorLine,
+  waitReason,
   lastContact,
   listMessages,
   noteContact,
@@ -1476,6 +1477,28 @@ export class OrchestratorChat implements OrchestratorToolHost {
       label: sessionLabel(s),
       deliveredWhen: 'the session is next idle',
     };
+  }
+
+  /** Orchestrator messages still waiting for a session, each with why (PM-1547). */
+  queuedFor(sessionId: number) {
+    const s = this.supervisor.getSession(sessionId);
+    const reason = waitReason(s);
+    return this.service.state().instances.flatMap((i) =>
+      listMessages(this.db, i.id)
+        .filter(
+          (m) =>
+            m.direction === 'to_worker' &&
+            m.sessionId === sessionId &&
+            !m.deliveredAt &&
+            !m.dropped,
+        )
+        .map((m) => ({
+          id: m.id,
+          orchestrator: i.name,
+          text: m.text.slice(0, 160),
+          reason: reason ?? 'the session is next idle',
+        })),
+    );
   }
 
   /** Worker messages for overview: reading them there counts as delivered. */

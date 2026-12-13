@@ -78,6 +78,31 @@
   border: 1px solid var(--border);
   border-bottom-left-radius: 4px;
 }
+/* Orchestrator messages waiting for the session: one compact line each, above the composer. */
+.chat-queued {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.chat-queued-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+.chat-queued-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.chat-queued-why {
+  font-weight: 600;
+}
 .chat-incoming-from {
   margin-bottom: 2px;
   color: var(--text-3);

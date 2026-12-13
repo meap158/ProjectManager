@@ -23,6 +23,7 @@ vi.mock('../api', () => ({
   api: {
     sessionTranscript: vi.fn(),
     sessionSubagent: vi.fn(),
+    sessionQueuedMessages: vi.fn(async () => []),
     sessionScreen: vi.fn(async () => ({ text: 'Allow edit?\n❯ 1. Yes\n  2. No' })),
     sendSessionInput: vi.fn(async () => ({ queued: false })),
     uploadSessionImage: vi.fn(async () => ({ path: 'S:/data/attachments/shot.png' })),
@@ -410,6 +411,16 @@ describe('SessionChat images (PM-116)', () => {
     finish({ path: 'S:/data/attachments/slow.png' });
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole('img', { name: 'slow.png' })).toBeNull(); // It doesn't come back.
+  });
+
+  it('lists orchestrator messages that wait for the session and why (PM-1547)', async () => {
+    vi.mocked(api.sessionTranscript).mockResolvedValue(transcript({ items: [] }));
+    vi.mocked(api.sessionQueuedMessages).mockResolvedValue([
+      { id: 3, orchestrator: 'Games', text: 'Take PM-9 next', reason: 'you are typing here' },
+    ]);
+    render(<SessionChat session={session()} onError={() => {}} />);
+    expect(await screen.findByText('Games: Take PM-9 next')).toBeTruthy();
+    expect(screen.getByText('Waiting: you are typing here')).toBeTruthy();
   });
 
   it('shows an orchestrator message as an incoming card, not as the owner (PM-1547)', async () => {

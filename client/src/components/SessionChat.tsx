@@ -1224,6 +1224,25 @@ export function SessionChat({
     }
   };
 
+  // Orchestrator messages that wait for this session, and why (PM-1547).
+  const [queued, setQueued] = useState<
+    { id: number; orchestrator: string; text: string; reason: string }[]
+  >([]);
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      api.sessionQueuedMessages(id).then(
+        (list) => active && setQueued(list),
+        () => undefined,
+      );
+    void load();
+    const timer = setInterval(() => void load(), 6000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [id]);
+
   // The keys act as they do in the terminal (PM-116). With the CLI asking something, they go
   // to it (moving through its menu, confirming). Otherwise ↑ / ↓ step through your earlier
   // messages into the box, like a CLI's input history, and ⏎ sends the box (or presses Enter
@@ -1576,6 +1595,18 @@ export function SessionChat({
               ? { onNext: () => setViewing(attachments[viewIndex + 1]!.id) }
               : {})}
           />
+        )}
+        {queued.length > 0 && (
+          <div className="chat-queued" role="status" aria-label="Messages waiting for this session">
+            {queued.map((m) => (
+              <div key={m.id} className="chat-queued-row">
+                <span className="chat-queued-text">
+                  {m.orchestrator}: {m.text}
+                </span>
+                <span className="chat-queued-why">Waiting: {m.reason}</span>
+              </div>
+            ))}
+          </div>
         )}
         {attachments.length > 0 && (
           <div className="chat-attachments" aria-label="Images to send">

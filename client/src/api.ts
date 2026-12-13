@@ -711,6 +711,12 @@ export const api = {
       'GET',
       `/agent-sessions/${id}/transcript${after === undefined ? '' : `?after=${after}`}`,
     ),
+  /** Orchestrator messages still waiting for this session, with why (PM-1547). */
+  sessionQueuedMessages: (id: number) =>
+    request<{ id: number; orchestrator: string; text: string; reason: string }[]>(
+      'GET',
+      `/orchestrators/session-queue/${id}`,
+    ),
   sessionScreen: (id: number) => request<{ text: string }>('GET', `/agent-sessions/${id}/screen`),
   /** A Claude subagent's own steps, for the tool call that started it; null when none kept. */
   sessionSubagent: (id: number, toolId: string) =>

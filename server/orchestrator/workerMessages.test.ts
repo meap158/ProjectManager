@@ -11,6 +11,7 @@ import {
   WAKE_GAP_MS,
   WAKES_PER_HOUR,
   WorkerMessenger,
+  waitReason,
 } from './workerMessages.js';
 
 const databases: ReturnType<typeof openDb>[] = [];
@@ -228,5 +229,25 @@ describe('the owner typing (PM-726)', () => {
     state.now += 3 * 60_000;
     messenger.tick();
     expect(state.sent.map(([id]) => id).sort()).toEqual([7, 99]);
+  });
+});
+
+describe('waitReason (PM-1547)', () => {
+  const s = (over: Partial<AgentSession>) =>
+    ({
+      status: 'running',
+      desiredState: 'running',
+      tailState: 'idle',
+      queuedInputBytes: 0,
+      ...over,
+    }) as AgentSession;
+  it('says why a message has not arrived, or null when the session is free', () => {
+    expect(waitReason(s({}))).toBeNull();
+    expect(waitReason(s({ tailState: 'working' }))).toBe('the session is working');
+    expect(waitReason(s({ tailState: 'input' }))).toBe('the session is asking you something');
+    expect(waitReason(s({ restartProgress: { step: 'x' } as never }))).toBe(
+      'the session is restarting',
+    );
+    expect(waitReason(null)).toBe('the session ended');
   });
 });

@@ -183,6 +183,18 @@ interface Deps {
   now?: () => number;
 }
 
+/** Why a queued orchestrator message has not reached its session yet, or null when it is next. */
+export function waitReason(s: AgentSession | null, now = Date.now()): string | null {
+  if (!s) return 'the session ended';
+  if (s.restartProgress || (s.status !== 'running' && s.desiredState === 'running'))
+    return 'the session is restarting';
+  if (s.status !== 'running') return 'the session ended';
+  if (s.tailState === 'input') return 'the session is asking you something';
+  if (ownerDrafting(s, now)) return 'you are typing here';
+  if (s.tailState !== 'idle' || s.queuedInputBytes > 0) return 'the session is working';
+  return null;
+}
+
 /** At an empty prompt: idle, nothing queued, and no unsent text the owner is typing (PM-726). */
 const idle = (s: AgentSession | null, now: number): s is AgentSession =>
   !!s &&

@@ -68,6 +68,9 @@ export function registerOrchestratorRoutes(
       if (!parsed.success) return c.json({ error: 'Invalid chat request' }, 400);
       return c.json(await chat.open(c.req.param('id'), parsed.data.providerId));
     });
+    app.get('/orchestrators/session-queue/:sessionId', (c) =>
+      c.json(chat.queuedFor(Number(c.req.param('sessionId')) || 0)),
+    );
     app.get('/orchestrators/:id/chat-state', (c) => c.json(chat.chatState(c.req.param('id'))));
     // One card handed to the running chat (PM-202): scoped, never starts the chat.
     app.post('/orchestrators/:id/send-card', async (c) => {
