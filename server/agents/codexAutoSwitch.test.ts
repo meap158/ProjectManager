@@ -470,3 +470,28 @@ it('relaunches running Antigravity sessions on a new login once idle, same conve
   (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
   expect(restart).toHaveBeenCalledOnce();
 });
+it('finds Antigravity sessions on an older login after a server restart', async () => {
+  const h = await setup();
+  const id = h.add();
+  h.db
+    .prepare(
+      "UPDATE agent_sessions SET provider_id='antigravity', resume_json='[\"agy\",\"--conversation\",\"abc\"]' WHERE id=?",
+    )
+    .run(id);
+  const inside = h.inside as unknown as {
+    currentAntigravityLogin(): string | null;
+    readyForCommand(): boolean;
+  };
+  const login = vi.spyOn(inside, 'currentAntigravityLogin').mockReturnValue('a@example.com');
+  vi.spyOn(inside, 'readyForCommand').mockReturnValue(true);
+  const restart = vi
+    .spyOn(h.supervisor, 'restartSession')
+    .mockResolvedValue({ status: 'running' } as AgentSession);
+  const tick = () =>
+    (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  tick();
+  expect(restart).not.toHaveBeenCalled();
+  login.mockReturnValue('b@example.com');
+  tick();
+  expect(restart).toHaveBeenCalledWith(id);
+});

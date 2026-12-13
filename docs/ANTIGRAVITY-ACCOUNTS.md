@@ -23,7 +23,7 @@ unexpired access token. Missing or expired tokens and network failures yield una
 never another account's cached numbers. This version does not discover OAuth clients or refresh
 expired access tokens: sign in with Antigravity, then save the refreshed CLI login. It supports
 manual switching; automatic rotation and cross-account resume remain unverified and disabled.
-A running CLI keeps the login it started with in memory, so after a switch ProjectManager relaunches each running Antigravity session once it is idle (no turn running, no unsent text) and resumes the same conversation with --conversation. A session with no saved conversation is left as it is and says so in its log, since a restart would lose it. The list of sessions waiting is in memory, so a server restart drops it.
+A running CLI keeps the login it started with in memory, so after a switch ProjectManager relaunches each running Antigravity session once it is idle (no turn running, no unsent text) and resumes the same conversation with --conversation. A session with no saved conversation is left as it is and says so in its log, since a restart would lose it. Each session records the login its CLI started on, so a session left on an older login is found and relaunched even after a server restart.
 Native credential management on macOS/Linux has not been implemented.
 
 ## Recovery artifacts

@@ -2126,7 +2126,46 @@ export class AgentSupervisor {
     this.tickAntigravityRelogin();
   }
 
+  /** The email the CLI's saved login names right now, or null when unreadable. */
+  private currentAntigravityLogin(): string | null {
+    try {
+      const raw = readFileSync(
+        path.join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+        'utf8',
+      );
+      const email = (JSON.parse(raw) as { id_token_email?: unknown }).id_token_email;
+      return typeof email === 'string' && email ? email : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Remember which login a session's CLI started on, so a later switch finds it after a server restart. */
+  private recordAntigravityLogin(id: number): void {
+    const login = this.currentAntigravityLogin();
+    if (login) setSetting(this.db, `antigravity-login:${id}`, login);
+  }
+
+  /** Queue every running session whose recorded login is no longer the CLI's current one. */
+  private findStaleAntigravityLogins(): void {
+    const current = this.currentAntigravityLogin();
+    if (!current) return;
+    const rows = this.db
+      .prepare(
+        "SELECT id FROM agent_sessions WHERE provider_id = 'antigravity' AND status = 'running' AND desired_state = 'running'",
+      )
+      .all() as { id: number }[];
+    for (const { id } of rows) {
+      const key = `antigravity-login:${id}`;
+      const recorded = getSetting<string>(this.db, key);
+      // A session from before this was recorded: assume it is on the current login.
+      if (!recorded) setSetting(this.db, key, current);
+      else if (recorded !== current) this.antigravityAwaitingLogin.add(id);
+    }
+  }
+
   private tickAntigravityRelogin(): void {
+    this.findStaleAntigravityLogins();
     for (const id of [...this.antigravityAwaitingLogin]) {
       const row = this.getSessionRow(id);
       if (!row || row.provider_id !== 'antigravity' || row.status !== 'running') {
@@ -2141,6 +2180,8 @@ export class AgentSupervisor {
       // Without a saved conversation a restart would start a fresh one: leave the session as it is.
       const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
       if (!resume?.includes('--conversation')) {
+        // Stop asking about this login change; the session keeps its old login.
+        this.recordAntigravityLogin(id);
         this.outputFor(`session:${id}`, row.log_path).append(
           '\r\n[supervisor] the Antigravity account changed, but this session was left as it is: its saved conversation could not be found, so a restart would lose it\r\n',
         );
@@ -3259,6 +3300,7 @@ export class AgentSupervisor {
       }
       if (!isRelaunch) log.append(`$ ${argv.join(' ')}\r\n(cd ${row.cwd})\r\n`);
       recordCodexHome();
+      if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
 
       const live: LiveProc = { proc, log, stoppedByUser: false, kind: 'session', id: row.id };
       this.live.set(key, live);
