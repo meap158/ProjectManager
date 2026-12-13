@@ -485,6 +485,8 @@ export class AgentSupervisor {
   /** Sessions whose automatic switch was refused for want of a conversation, by target login. */
   private codexSwitchRefused = new Map<number, string>();
   private waitingCodexRuns = new Set<number>();
+  /** Running Antigravity sessions still on the previous login, restarted once idle (resumes in place). */
+  private antigravityAwaitingLogin = new Set<number>();
   private tailCache = new Map<string, { version: string; tail: string | null }>();
   /** What idle sessions' last replies ask you (PM-298), read in the background. */
   private questions = new QuestionCache((id) => {
@@ -582,6 +584,11 @@ export class AgentSupervisor {
           this.tickContinuation();
         } catch (e) {
           console.error('[agents] auto-continue:', e);
+        }
+        try {
+          this.tickAntigravityRelogin();
+        } catch (e) {
+          console.error('[agents] antigravity relogin:', e);
         }
         try {
           this.tickClaudeRotation();
@@ -2102,6 +2109,50 @@ export class AgentSupervisor {
         this.grokRotating = false;
       }
     })();
+  }
+
+  /**
+   * An Antigravity CLI keeps the login it started with in memory, so a switched account reaches a
+   * running session only on its next launch. Marks every running one to relaunch on the new login;
+   * the tick does it once the session is idle, and it resumes the same conversation.
+   */
+  queueAntigravityRelogin(): void {
+    const rows = this.db
+      .prepare(
+        "SELECT id FROM agent_sessions WHERE provider_id = 'antigravity' AND status = 'running' AND desired_state = 'running'",
+      )
+      .all() as { id: number }[];
+    for (const row of rows) this.antigravityAwaitingLogin.add(row.id);
+    this.tickAntigravityRelogin();
+  }
+
+  private tickAntigravityRelogin(): void {
+    for (const id of [...this.antigravityAwaitingLogin]) {
+      const row = this.getSessionRow(id);
+      if (!row || row.provider_id !== 'antigravity' || row.status !== 'running') {
+        this.antigravityAwaitingLogin.delete(id);
+        continue;
+      }
+      if (this.starting.has(`session:${id}`) || this.restarting.has(id)) continue;
+      if (!this.live.has(`session:${id}`) || this.queuedInputBytes(id)) continue;
+      // Wait for the prompt, never cut a turn or the owner's unsent text.
+      if (!this.readyForCommand(row, Date.now())) continue;
+      this.antigravityAwaitingLogin.delete(id);
+      // Without a saved conversation a restart would start a fresh one: leave the session as it is.
+      const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
+      if (!resume?.includes('--conversation')) {
+        this.outputFor(`session:${id}`, row.log_path).append(
+          '\r\n[supervisor] the Antigravity account changed, but this session was left as it is: its saved conversation could not be found, so a restart would lose it\r\n',
+        );
+        continue;
+      }
+      this.outputFor(`session:${id}`, row.log_path).append(
+        '\r\n[supervisor] the Antigravity account changed: restarting this session on the new login, same conversation\r\n',
+      );
+      void this.restartSession(id).catch((e: Error) =>
+        console.error('[agents] antigravity relogin restart:', e.message),
+      );
+    }
   }
 
   private tickContinuation(): void {

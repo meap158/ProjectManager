@@ -376,7 +376,10 @@ export function registerAgentRoutes(
           .max(200),
       })
       .parse(await c.req.json());
-    return c.json(await switchAntigravityAccount(accountId));
+    const state = await switchAntigravityAccount(accountId);
+    // Running CLIs keep the old login in memory: relaunch them (same conversation) once idle.
+    supervisor.queueAntigravityRelogin();
+    return c.json(state);
   });
   // ?refresh=stale (the accounts panel): also re-read missing or old usage in the background.
   app.get('/agents/codex-accounts', (c) =>

@@ -444,3 +444,29 @@ it('reports ready in Settings when a candidate has quota and exposes failed atte
   expect(h.switchAccount).toHaveBeenCalledTimes(2);
   expect(h.supervisor.codexAccountsState().rotation?.error).toBeNull();
 });
+it('relaunches running Antigravity sessions on a new login once idle, same conversation', async () => {
+  const h = await setup();
+  const agy = (resume: string | null) => {
+    const id = h.add();
+    h.db
+      .prepare("UPDATE agent_sessions SET provider_id='antigravity', resume_json=? WHERE id=?")
+      .run(resume, id);
+    return id;
+  };
+  const resumable = agy('["agy","--conversation","abc"]');
+  const fresh = agy(null);
+  const inside = h.inside as unknown as { readyForCommand(): boolean };
+  const ready = vi.spyOn(inside, 'readyForCommand').mockReturnValue(false);
+  const restart = vi
+    .spyOn(h.supervisor, 'restartSession')
+    .mockResolvedValue({ status: 'running' } as AgentSession);
+  h.supervisor.queueAntigravityRelogin();
+  expect(restart).not.toHaveBeenCalled();
+  ready.mockReturnValue(true);
+  (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  expect(restart).toHaveBeenCalledOnce();
+  expect(restart).toHaveBeenCalledWith(resumable);
+  expect(restart).not.toHaveBeenCalledWith(fresh);
+  (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  expect(restart).toHaveBeenCalledOnce();
+});
