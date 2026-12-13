@@ -1230,11 +1230,14 @@ export function SessionChat({
   >([]);
   useEffect(() => {
     let active = true;
+    // Unchanged answers come back as a bodiless 304 (jsonEtag); a hidden tab asks nothing.
     const load = () =>
-      api.sessionQueuedMessages(id).then(
-        (list) => active && setQueued(list),
-        () => undefined,
-      );
+      document.hidden
+        ? Promise.resolve()
+        : api.sessionQueuedMessages(id).then(
+            (list) => active && setQueued(list),
+            () => undefined,
+          );
     void load();
     const timer = setInterval(() => void load(), 6000);
     return () => {
