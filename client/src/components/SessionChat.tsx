@@ -1,3 +1,4 @@
+import { parseOrchestratorMessage } from '../../../shared/orchestratorMessage';
 import {
   createContext,
   memo,
@@ -273,6 +274,20 @@ const Message = memo(function Message({ item }: { item: ChatItem }) {
       </details>
     ) : (
       <div className="chat-note">{item.text}</div>
+    );
+  // An orchestrator's message is an incoming card, not something the owner typed (PM-1547).
+  const incoming = item.kind === 'user' ? parseOrchestratorMessage(item.text ?? '') : null;
+  if (incoming)
+    return (
+      <div className="chat-msg is-incoming">
+        <div className="chat-bubble">
+          <div className="chat-incoming-from">
+            From orchestrator {incoming.orchestrator}
+            {incoming.replyTo ? ` · reply to #${incoming.replyTo}` : ''}
+          </div>
+          {renderText(incoming.body)}
+        </div>
+      </div>
     );
   return (
     <div className={`chat-msg is-${item.kind}`}>

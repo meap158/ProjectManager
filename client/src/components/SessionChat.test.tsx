@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { orchestratorHead } from '../../../shared/orchestratorMessage';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSession, SessionTranscript } from '../../../shared/types';
@@ -409,6 +410,25 @@ describe('SessionChat images (PM-116)', () => {
     finish({ path: 'S:/data/attachments/slow.png' });
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole('img', { name: 'slow.png' })).toBeNull(); // It doesn't come back.
+  });
+
+  it('shows an orchestrator message as an incoming card, not as the owner (PM-1547)', async () => {
+    vi.mocked(api.sessionTranscript).mockResolvedValue(
+      transcript({
+        items: [
+          {
+            id: 'o',
+            kind: 'user',
+            text: `${orchestratorHead('Games', 4)}\n\nUse SQLite.`,
+            at: null,
+          },
+        ],
+      }),
+    );
+    render(<SessionChat session={session()} onError={() => {}} />);
+    expect(await screen.findByText(/From orchestrator Games · reply to #4/)).toBeTruthy();
+    expect(screen.getByText('Use SQLite.')).toBeTruthy();
+    expect(screen.queryByText(/not from the owner/)).toBeNull();
   });
 
   it('shows how much of an image has been sent, in place of the spinner', async () => {

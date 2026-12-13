@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDb } from '../db.js';
+import { NOT_THE_OWNER } from '../../shared/orchestratorMessage.js';
 import type { AgentSession } from '../../shared/types.js';
 import type { OrchestratorConfig } from '../../shared/orchestrator.js';
 import {
@@ -7,7 +8,6 @@ import {
   chatText,
   inboxFor,
   listMessages,
-  NOT_THE_OWNER,
   WAKE_GAP_MS,
   WAKES_PER_HOUR,
   WorkerMessenger,
