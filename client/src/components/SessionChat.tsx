@@ -16,7 +16,13 @@ import { api } from '../api';
 import { parseAsk } from '../askScreen';
 import { Lightbox } from './Lightbox';
 import { serialPoll } from '../lib/serialPoll';
-import { droppedFiles, isImageFile, prepareImage, type PasteTarget } from '../sessionImages';
+import {
+  droppedFiles,
+  isAbortError,
+  isImageFile,
+  prepareImage,
+  type PasteTarget,
+} from '../sessionImages';
 import './session-chat.css';
 
 // Chat view of an agent session (mobile). A terminal UI is heavy on a phone: xterm redraws a
@@ -863,6 +869,8 @@ interface Attachment {
   name: string;
   /** A local preview (object URL), when the image came from this browser. */
   preview: string | null;
+  /** How much has been sent, 0-99, once the upload itself is under way. */
+  progress?: number | undefined;
 }
 let attachmentSeq = 0;
 
@@ -1011,6 +1019,8 @@ export function SessionChat({
   const pickedFiles = useRef(new Map<number, File>());
   /** The upload queue: images are prepared and sent in order, one at a time. */
   const uploads = useRef<Promise<void>>(Promise.resolve());
+  /** Active upload controllers so removing a stuck image cancels it and unblocks the queue. */
+  const inFlight = useRef(new Map<number, AbortController>());
   const picker = useRef<HTMLInputElement>(null);
   /** The thumbnail open in the lightbox (PM-929), by attachment id. */
   const [viewing, setViewing] = useState<number | null>(null);
@@ -1018,19 +1028,29 @@ export function SessionChat({
   /** Why the last image couldn't be added, shown beside the composer (PM-130). */
   const [imageError, setImageError] = useState('');
   const upload = async (key: number, file: File) => {
+    const controller = new AbortController();
+    inFlight.current.set(key, controller);
     try {
-      const { path } = await api.uploadSessionImage(id, await prepareImage(file));
+      const prepared = await prepareImage(file, controller.signal);
+      const { path } = await api.uploadSessionImage(id, prepared, controller.signal, (progress) =>
+        setAttachments((prev) => prev.map((a) => (a.id === key ? { ...a, progress } : a))),
+      );
       pickedFiles.current.delete(key);
       // Removed while uploading: it simply doesn't come back.
       setAttachments((prev) =>
-        prev.map((a) => (a.id === key ? { ...a, status: 'ready', path } : a)),
+        prev.map((a) => (a.id === key ? { ...a, status: 'ready', path, progress: undefined } : a)),
       );
     } catch (e) {
+      if (controller.signal.aborted || isAbortError(e)) return;
       // Shown here, by the composer: the page's error banner is off-screen in the dock and
       // in full screen, so a failure looked like nothing happened.
       setImageError(`Couldn't add ${file.name || 'the image'}: ${(e as Error).message}`);
       onError((e as Error).message);
-      setAttachments((prev) => prev.map((a) => (a.id === key ? { ...a, status: 'failed' } : a)));
+      setAttachments((prev) =>
+        prev.map((a) => (a.id === key ? { ...a, status: 'failed', progress: undefined } : a)),
+      );
+    } finally {
+      if (inFlight.current.get(key) === controller) inFlight.current.delete(key);
     }
   };
   const addImages = (picked: File[]) => {
@@ -1074,6 +1094,8 @@ export function SessionChat({
   }, [attachments]);
   useEffect(
     () => () => {
+      for (const controller of inFlight.current.values()) controller.abort();
+      inFlight.current.clear();
       for (const a of previews.current) if (a.preview) URL.revokeObjectURL(a.preview);
     },
     [],
@@ -1105,6 +1127,8 @@ export function SessionChat({
   }, [pasteRef]);
   const removeAttachment = (key: number) => {
     pickedFiles.current.delete(key);
+    inFlight.current.get(key)?.abort();
+    inFlight.current.delete(key);
     setViewing((current) => (current === key ? null : current));
     setAttachments((prev) => {
       const gone = prev.find((a) => a.id === key);
@@ -1562,8 +1586,17 @@ export function SessionChat({
                 )}
                 {a.status === 'uploading' && (
                   <span className="chat-attachment-state" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    <span className="sr-only">Uploading {a.name}</span>
+                    {a.progress === undefined ? (
+                      <span className="spinner" aria-hidden="true" />
+                    ) : (
+                      <span className="chat-attachment-pct" aria-hidden="true">
+                        {a.progress}%
+                      </span>
+                    )}
+                    <span className="sr-only">
+                      Uploading {a.name}
+                      {a.progress === undefined ? '' : `, ${a.progress}%`}
+                    </span>
                   </span>
                 )}
                 {a.status === 'failed' && (

@@ -402,12 +402,65 @@ describe('SessionChat images (PM-116)', () => {
     // The preview is there while the upload is still running.
     expect(await screen.findByRole('img', { name: 'slow.png' })).toBeDefined();
     expect(screen.getByTitle('slow.png').getAttribute('aria-busy')).toBe('true');
+    await waitFor(() => expect(api.uploadSessionImage).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'Remove slow.png' }));
     expect(screen.queryByRole('img', { name: 'slow.png' })).toBeNull();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:slow');
     finish({ path: 'S:/data/attachments/slow.png' });
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole('img', { name: 'slow.png' })).toBeNull(); // It doesn't come back.
+  });
+
+  it('shows how much of an image has been sent, in place of the spinner', async () => {
+    vi.mocked(api.sessionTranscript).mockResolvedValue(transcript({}));
+    let finish: (value: { path: string }) => void = () => undefined;
+    vi.mocked(api.uploadSessionImage).mockImplementationOnce((_id, _image, _signal, onProgress) => {
+      onProgress?.(42);
+      return new Promise((resolve) => (finish = resolve));
+    });
+    render(<SessionChat session={session()} onError={() => {}} />);
+    const input = await screen.findByLabelText('Message to the session');
+    URL.createObjectURL = vi.fn(() => 'blob:pct');
+    URL.revokeObjectURL = vi.fn();
+    const image = new File([new Uint8Array([1])], 'pct.png', { type: 'image/png' });
+    fireEvent.paste(input, { clipboardData: { files: [image], getData: () => '' } });
+    expect(await screen.findByText('42%')).toBeDefined();
+    finish({ path: 'S:/data/attachments/pct.png' });
+    await waitFor(() => expect(screen.queryByText('42%')).toBeNull());
+    expect(screen.getByTitle('pct.png').getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('aborts a stuck uploading image when removed so the next picked image still uploads', async () => {
+    vi.mocked(api.sessionTranscript).mockResolvedValue(transcript({}));
+    let firstSignal: AbortSignal | undefined;
+    vi.mocked(api.uploadSessionImage)
+      .mockImplementationOnce(
+        (_id, _image, signal) =>
+          new Promise((_resolve, reject) => {
+            firstSignal = signal;
+            signal?.addEventListener('abort', () => {
+              const err = new Error('Aborted');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          }),
+      )
+      .mockResolvedValueOnce({ path: 'S:/data/attachments/second.png' });
+    render(<SessionChat session={session()} onError={() => {}} />);
+    const input = await screen.findByLabelText('Message to the session');
+    URL.createObjectURL = vi.fn(() => 'blob:img');
+    URL.revokeObjectURL = vi.fn();
+    const first = new File([new Uint8Array([1])], 'stuck.png', { type: 'image/png' });
+    const second = new File([new Uint8Array([2])], 'next.png', { type: 'image/png' });
+    fireEvent.paste(input, { clipboardData: { files: [first, second], getData: () => '' } });
+    expect(await screen.findByRole('img', { name: 'stuck.png' })).toBeDefined();
+    await waitFor(() => expect(firstSignal).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove stuck.png' }));
+    expect(firstSignal?.aborted).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByTitle('next.png').getAttribute('aria-busy')).toBe('false'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('keeps a failed image with Retry, and sends it once the retry succeeds', async () => {
@@ -445,6 +498,8 @@ describe('SessionChat images (PM-116)', () => {
       expect(api.uploadSessionImage).toHaveBeenCalledWith(
         7,
         expect.objectContaining({ type: 'image/png' }),
+        expect.any(AbortSignal),
+        expect.any(Function),
       ),
     );
     await waitFor(() =>

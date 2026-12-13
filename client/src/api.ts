@@ -71,29 +71,70 @@ import { handleSignedOut } from './remote';
 
 const pendingReads = new Map<string, Promise<unknown>>();
 
+interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const UPLOAD_TIMEOUT_MS = 60_000;
+
 /** Share only in-flight reads. Completed results and failures are never cached. */
-function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  if (method !== 'GET') return performRequest<T>(method, url, body);
+function request<T>(
+  method: string,
+  url: string,
+  body?: unknown,
+  options?: RequestOptions,
+): Promise<T> {
+  if (method !== 'GET') return performRequest<T>(method, url, body, options);
   const pending = pendingReads.get(url);
   if (pending) return pending as Promise<T>;
-  const next = performRequest<T>(method, url, body).finally(() => {
+  const next = performRequest<T>(method, url, body, options).finally(() => {
     if (pendingReads.get(url) === next) pendingReads.delete(url);
   });
   pendingReads.set(url, next);
   return next;
 }
 
-async function performRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${url}`, {
-    method,
-    // Always JSON: the server rejects non-JSON writes as a CSRF guard.
-    headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
-    body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(body ?? {}),
-    // The app list skips Chrome's HTTP cache: one request that never finished left its cache
-    // entry locked, and every later read of that URL then waited about 20 s behind it while
-    // the server answered in milliseconds (the Preview list said "Looking for local apps…").
-    cache: method === 'GET' && url.startsWith('/local-apps') ? 'no-store' : undefined,
-  });
+async function performRequest<T>(
+  method: string,
+  url: string,
+  body?: unknown,
+  options?: RequestOptions,
+): Promise<T> {
+  const controller = options?.signal || options?.timeoutMs ? new AbortController() : null;
+  let timedOut = false;
+  const onCallerAbort = () => controller?.abort();
+  if (controller && options?.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer =
+    controller && options?.timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, options.timeoutMs)
+      : null;
+  let res: Response;
+  try {
+    res = await fetch(`/api${url}`, {
+      method,
+      // Always JSON: the server rejects non-JSON writes as a CSRF guard.
+      headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
+      body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(body ?? {}),
+      ...(controller ? { signal: controller.signal } : {}),
+      // The app list skips Chrome's HTTP cache: one request that never finished left its cache
+      // entry locked, and every later read of that URL then waited about 20 s behind it while
+      // the server answered in milliseconds (the Preview list said "Looking for local apps…").
+      cache: method === 'GET' && url.startsWith('/local-apps') ? 'no-store' : undefined,
+    });
+  } catch (e) {
+    if (timedOut) throw new Error('Upload timed out; try again', { cause: e });
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (options?.signal) options.signal.removeEventListener('abort', onCallerAbort);
+  }
   if (!res.ok) {
     if (res.status === 401) handleSignedOut();
     const data = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -109,6 +150,87 @@ async function performRequest<T>(method: string, url: string, body?: unknown): P
   const value = JSON.parse(text) as T;
   lastReads.set(url, { text, value });
   return value;
+}
+
+/** An upload is given up on when no byte has moved, and no answer has come, for this long. */
+const UPLOAD_STALL_MS = 30_000;
+
+/**
+ * A JSON POST that reports how much of the body has gone out (fetch cannot) and gives up when
+ * nothing moves for a while, instead of a fixed total that a slow phone link can run out of.
+ * `onProgress` gets 0-99: 100 is only reached by the answer.
+ */
+function uploadJson<T>(
+  url: string,
+  body: unknown,
+  options: { signal?: AbortSignal; onProgress?: (percent: number) => void },
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stalled = false;
+    const onAbort = () => xhr.abort();
+    const finish = () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+      }, UPLOAD_STALL_MS);
+    };
+    if (options.signal?.aborted) {
+      const err = new Error('Upload cancelled');
+      err.name = 'AbortError';
+      reject(err);
+      return;
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    xhr.open('POST', `/api${url}`);
+    // Always JSON: the server rejects non-JSON writes as a CSRF guard.
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.upload.onprogress = (e) => {
+      arm();
+      if (e.lengthComputable && e.total > 0)
+        options.onProgress?.(Math.min(99, Math.floor((e.loaded / e.total) * 100)));
+    };
+    xhr.upload.onload = arm; // Sent: now waiting for the server's answer.
+    xhr.onload = () => {
+      finish();
+      let data: unknown = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* an empty or non-JSON answer */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data as T);
+        return;
+      }
+      if (xhr.status === 401) handleSignedOut();
+      reject(
+        new Error((data as { error?: string } | null)?.error ?? `Request failed (${xhr.status})`),
+      );
+    };
+    xhr.onerror = () => {
+      finish();
+      reject(new Error('Could not reach the server; check the connection and try again'));
+    };
+    xhr.onabort = () => {
+      finish();
+      if (stalled) {
+        reject(new Error('Upload stalled; check the connection and try again'));
+        return;
+      }
+      const err = new Error('Upload cancelled');
+      err.name = 'AbortError';
+      reject(err);
+    };
+    arm();
+    xhr.send(JSON.stringify(body ?? {}));
+  });
 }
 
 const STABLE_READS =
@@ -521,8 +643,15 @@ export const api = {
   listAttachments: (cardId: number) =>
     request<CardAttachment[]>('GET', `/cards/${cardId}/attachments`),
   /** `data` is base64 (the API only accepts JSON writes). */
-  addAttachment: (cardId: number, image: { name: string; type: string; data: string }) =>
-    request<CardAttachment>('POST', `/cards/${cardId}/attachments`, image),
+  addAttachment: (
+    cardId: number,
+    image: { name: string; type: string; data: string },
+    signal?: AbortSignal,
+  ) =>
+    request<CardAttachment>('POST', `/cards/${cardId}/attachments`, image, {
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    }),
   deleteAttachment: (cardId: number, file: string) =>
     request<void>('DELETE', `/cards/${cardId}/attachments/${encodeURIComponent(file)}`),
 
@@ -566,8 +695,16 @@ export const api = {
   removeSessionCard: (id: number, cardId: number) =>
     request<AgentSession>('DELETE', `/agent-sessions/${id}/cards/${cardId}`),
   /** Saves an image for a session (PM-54); returns its absolute path to paste into the CLI. */
-  uploadSessionImage: (id: number, image: { name: string; type: string; data: string }) =>
-    request<{ path: string }>('POST', `/agent-sessions/${id}/images`, image),
+  uploadSessionImage: (
+    id: number,
+    image: { name: string; type: string; data: string },
+    signal?: AbortSignal,
+    onProgress?: (percent: number) => void,
+  ) =>
+    uploadJson<{ path: string }>(`/agent-sessions/${id}/images`, image, {
+      ...(signal ? { signal } : {}),
+      ...(onProgress ? { onProgress } : {}),
+    }),
   /** Chat view (mobile): the CLI's transcript from `after` (a previous `next`), or its tail. */
   sessionTranscript: (id: number, after?: number) =>
     request<SessionTranscript>(

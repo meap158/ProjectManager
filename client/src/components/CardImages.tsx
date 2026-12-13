@@ -2,20 +2,11 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from
 import type { CardAttachment } from '../../../shared/types';
 import { api } from '../api';
 import { formatBytes } from '../format';
+import { isImageFile, prepareImage } from '../sessionImages';
 import { ConfirmDelete } from './ConfirmDelete';
 import { Lightbox } from './Lightbox';
 
-const ACCEPT = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_BYTES = 8 * 1024 * 1024;
-
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Could not read the file'));
-    reader.readAsDataURL(file);
-  });
-}
 
 /** Images from a paste or a drop (screenshots paste straight from the clipboard). */
 export function imageFiles(list: FileList | DataTransferItemList | null | undefined): File[] {
@@ -23,7 +14,7 @@ export function imageFiles(list: FileList | DataTransferItemList | null | undefi
   const files: File[] = [];
   for (const entry of Array.from(list as ArrayLike<File | DataTransferItem>)) {
     const file = entry instanceof File ? entry : entry.kind === 'file' ? entry.getAsFile() : null;
-    if (file && ACCEPT.includes(file.type)) files.push(file);
+    if (file && isImageFile(file)) files.push(file);
   }
   return files;
 }
@@ -71,17 +62,15 @@ export function CardImages({
   async function add(files: File[]) {
     setError(null);
     for (const file of files) {
-      if (file.size > MAX_BYTES) {
-        setError(`${file.name} is over 8 MB`);
-        continue;
-      }
       setBusy((n) => n + 1);
       try {
+        const prepared = await prepareImage(file);
         const image = {
-          name: file.name || 'pasted image.png',
-          type: file.type,
-          data: await toBase64(file),
+          ...prepared,
+          name: prepared.name || 'pasted image.png',
         };
+        const bytes = Math.floor((image.data.length * 3) / 4);
+        if (bytes > MAX_BYTES) throw new Error(`${file.name} is over 8 MB`);
         if (!cardId && pending.current.length >= 20) throw new Error('At most 20 images per card');
         const added = cardId
           ? await api.addAttachment(cardId, image)
@@ -89,7 +78,7 @@ export function CardImages({
               file: crypto.randomUUID(),
               name: image.name,
               type: image.type,
-              bytes: file.size,
+              bytes,
               addedAt: new Date().toISOString(),
               url: `data:${image.type};base64,${image.data}`,
             };
@@ -188,11 +177,14 @@ export function CardImages({
       <input
         ref={input}
         type="file"
-        accept={ACCEPT.join(',')}
+        accept="image/*"
         multiple
         hidden
         onChange={(e) => {
-          void add(imageFiles(e.target.files));
+          const picked = Array.from(e.target.files ?? []);
+          const valid = imageFiles(e.target.files);
+          if (picked.length > 0 && valid.length === 0) setError('That file is not an image.');
+          else if (valid.length > 0) void add(valid);
           e.target.value = '';
         }}
       />

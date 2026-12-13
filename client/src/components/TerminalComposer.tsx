@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { api } from '../api';
-import { droppedFiles, isImageFile, prepareImage } from '../sessionImages';
+import { droppedFiles, isAbortError, isImageFile, prepareImage } from '../sessionImages';
 import { Lightbox } from './Lightbox';
 import './session-chat.css';
 
@@ -54,6 +54,8 @@ interface Attachment {
   path: string | null;
   name: string;
   preview: string;
+  /** How much has been sent, 0-99, once the upload itself is under way. */
+  progress?: number | undefined;
 }
 let attachmentSeq = 0;
 
@@ -86,6 +88,8 @@ export function TerminalComposer({
   // Previews are object URLs: give the memory back when the box goes away.
   useEffect(
     () => () => {
+      for (const controller of inFlight.current.values()) controller.abort();
+      inFlight.current.clear();
       for (const a of latest.current) URL.revokeObjectURL(a.preview);
     },
     [],
@@ -104,17 +108,33 @@ export function TerminalComposer({
   const uploading = attachments.some((a) => a.status === 'uploading');
   const ready = attachments.filter((a) => a.status === 'ready');
 
+  const inFlight = useRef(new Map<number, AbortController>());
+
   const upload = async (key: number, file: File) => {
+    const controller = new AbortController();
+    inFlight.current.set(key, controller);
     try {
-      const { path } = await api.uploadSessionImage(sessionId, await prepareImage(file));
+      const prepared = await prepareImage(file, controller.signal);
+      const { path } = await api.uploadSessionImage(
+        sessionId,
+        prepared,
+        controller.signal,
+        (progress) =>
+          setAttachments((prev) => prev.map((a) => (a.id === key ? { ...a, progress } : a))),
+      );
       files.current.delete(key);
       setAttachments((prev) =>
-        prev.map((a) => (a.id === key ? { ...a, status: 'ready', path } : a)),
+        prev.map((a) => (a.id === key ? { ...a, status: 'ready', path, progress: undefined } : a)),
       );
     } catch (e) {
+      if (controller.signal.aborted || isAbortError(e)) return;
       const message = e instanceof Error ? e.message : 'Could not upload the image';
       setImageError(`Couldn't add ${file.name || 'the image'}: ${message}`);
-      setAttachments((prev) => prev.map((a) => (a.id === key ? { ...a, status: 'failed' } : a)));
+      setAttachments((prev) =>
+        prev.map((a) => (a.id === key ? { ...a, status: 'failed', progress: undefined } : a)),
+      );
+    } finally {
+      if (inFlight.current.get(key) === controller) inFlight.current.delete(key);
     }
   };
 
@@ -154,6 +174,8 @@ export function TerminalComposer({
 
   const remove = (key: number) => {
     files.current.delete(key);
+    inFlight.current.get(key)?.abort();
+    inFlight.current.delete(key);
     setViewing((current) => (current === key ? null : current));
     setAttachments((prev) => {
       const gone = prev.find((a) => a.id === key);
@@ -242,8 +264,17 @@ export function TerminalComposer({
               </button>
               {a.status === 'uploading' && (
                 <span className="chat-attachment-state" role="status">
-                  <span className="spinner" aria-hidden="true" />
-                  <span className="sr-only">Uploading {a.name}</span>
+                  {a.progress === undefined ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <span className="chat-attachment-pct" aria-hidden="true">
+                      {a.progress}%
+                    </span>
+                  )}
+                  <span className="sr-only">
+                    Uploading {a.name}
+                    {a.progress === undefined ? '' : `, ${a.progress}%`}
+                  </span>
                 </span>
               )}
               {a.status === 'failed' && (

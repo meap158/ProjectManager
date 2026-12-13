@@ -332,7 +332,9 @@ export function PreviewPickDialog({
   const picker = useRef<HTMLInputElement>(null);
   const addImages = useCallback(async (files: File[]) => {
     try {
-      const prepared = await Promise.all(files.filter(isImageFile).map(prepareImage));
+      const prepared = await Promise.all(
+        files.filter(isImageFile).map((file) => prepareImage(file)),
+      );
       setExtras((prev) =>
         [...prev, ...prepared.map((p) => ({ ...p, id: ++extraId.current }))].slice(
           0,

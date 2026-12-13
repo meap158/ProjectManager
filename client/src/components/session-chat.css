@@ -577,6 +577,16 @@
   place-items: center;
   pointer-events: none;
 }
+/* The percentage sits where the spinner was, so it costs no room. */
+.chat-attachment-pct {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
 .chat-attachment.is-failed {
   border-color: var(--danger);
 }
