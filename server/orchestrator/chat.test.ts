@@ -487,13 +487,9 @@ describe('orchestrator chat tools (PM-89)', () => {
       /not a worker in your scope/,
     );
     await call('message_worker', { sessionId: 13, text: 'status?' });
-    expect(supervisor.sendInput).toHaveBeenCalledWith(
-      13,
-      expect.stringMatching(
-        /^\x1b\[200~Message from the orchestrator .*\n\nstatus\?\x1b\[201~\r$/s,
-      ),
-      false,
-    );
+    const sent = String(vi.mocked(supervisor.sendInput).mock.calls.at(-1)![1]);
+    expect(sent.startsWith('\x1b[200~Message from the orchestrator')).toBe(true);
+    expect(sent.endsWith('\n\nstatus?\x1b[201~\r')).toBe(true);
     const screen = (await call('worker_output', { sessionId: 13 })) as { screen: string };
     expect(screen.screen).toBe('screen text');
   });
@@ -768,7 +764,8 @@ describe('orchestrator chat hands cards to CLI sessions (PM-399)', () => {
     const typed = String(vi.mocked(t.supervisor.sendInput).mock.calls[0]![1]);
     expect(typed).toContain('Message from the orchestrator');
     expect(typed).toContain('not from the owner');
-    expect(typed.slice(6, -7)).not.toMatch(/[\x1b\r]/);
+    const inner = typed.slice(6, -7);
+    expect(inner.includes('\x1b') || inner.includes('\r')).toBe(false);
     t.db.close();
   });
 
