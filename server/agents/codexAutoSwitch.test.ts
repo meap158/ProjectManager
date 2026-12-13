@@ -296,33 +296,58 @@ it('treats a session stopped at the limit message, or an unreadable idle screen,
   h.inside.tickContinuation();
   expect(h.switchAccount).toHaveBeenCalledOnce();
 });
-it('defers for an approval prompt, pending input, or an active run', async () => {
+it('defers a session with an approval prompt or queued input without blocking global switch or ready siblings', async () => {
   const h = await setup();
   const id = h.add();
   await h.quota();
   vi.mocked(h.inside.sessionScreen).mockReturnValue('> ');
   vi.mocked(h.inside.sessionActivity).mockReturnValue('input');
   h.inside.tickContinuation();
+  // Global active account switches immediately to the candidate with quota, while the
+  // input-waiting session itself is not interrupted.
+  expect(h.accounts.selectedId()).toBe(h.target);
   expect(h.switchAccount).not.toHaveBeenCalled();
+  // Queued input still defers restarting this session.
   vi.mocked(h.inside.sessionActivity).mockReturnValue('idle');
   h.db
     .prepare('INSERT INTO agent_input_queue(session_id,data,created_at) VALUES (?,?,?)')
     .run(id, 'queued', new Date().toISOString());
   h.inside.tickContinuation();
   expect(h.switchAccount).not.toHaveBeenCalled();
+  // Once queued input drains, the deferred session catches up onto the active account even if
+  // an unrelated Codex run is active.
   h.db.prepare('DELETE FROM agent_input_queue WHERE session_id = ?').run(id);
-  const run = Number(
-    h.db
-      .prepare(
-        `INSERT INTO agent_runs(project_id,name,provider_id,command_json,status,created_at,log_path) VALUES (?,'run','codex','{}','running',?,?)`,
-      )
-      .run(h.project, new Date().toISOString(), path.join(h.root, 'run.log')).lastInsertRowid,
+  h.db
+    .prepare(
+      `INSERT INTO agent_runs(project_id,name,provider_id,command_json,status,created_at,log_path) VALUES (?,'run','codex','{}','running',?,?)`,
+    )
+    .run(h.project, new Date().toISOString(), path.join(h.root, 'run.log'));
+  h.inside.tickContinuation();
+  expect(h.switchAccount).toHaveBeenCalledWith(
+    id,
+    h.target,
+    expect.objectContaining({ automatic: true, setGlobal: false, continuePrompt: false }),
+  );
+});
+
+it('switches immediately for a limit-blocked session even when another session is waiting for input', async () => {
+  const h = await setup();
+  const waitingId = h.add();
+  const blockedId = h.add();
+  await h.quota();
+  vi.mocked(h.inside.sessionActivity).mockImplementation((row: { id: number }) =>
+    row.id === waitingId ? 'input' : 'idle',
+  );
+  vi.mocked(h.inside.usageLimitOnScreen).mockImplementation((row: { id: number }) =>
+    row.id === blockedId ? { resetsAt: null } : null,
   );
   h.inside.tickContinuation();
-  expect(h.switchAccount).not.toHaveBeenCalled();
-  h.db.prepare("UPDATE agent_runs SET status = 'succeeded' WHERE id = ?").run(run);
-  h.inside.tickContinuation();
-  expect(h.switchAccount).toHaveBeenCalledOnce();
+  expect(h.switchAccount).toHaveBeenCalledTimes(1);
+  expect(h.switchAccount).toHaveBeenCalledWith(
+    blockedId,
+    h.target,
+    expect.objectContaining({ automatic: true, setGlobal: true, continuePrompt: true }),
+  );
 });
 it('stays put for no eligible quota, stale reports, a disabled toggle, or only Ended work', async () => {
   const h = await setup();
@@ -392,14 +417,13 @@ it('does not let another provider or a limit-blocked starting run veto rotation'
   expect(h.inside.codexRotationReady()).toBe(false);
 });
 
-it('reports the same busy guard in Settings and exposes failed attempts for retry', async () => {
+it('reports ready in Settings when a candidate has quota and exposes failed attempts for retry', async () => {
   const h = await setup();
-  const id = h.add();
+  h.add();
   await h.quota();
   vi.mocked(h.inside.sessionActivity).mockReturnValue('running');
   expect(h.supervisor.codexAccountsState().rotation).toMatchObject({
-    // Sessions are named with their number (PM-606).
-    waiting: `Codex "fixture" (session ${id}) is still working.`,
+    waiting: null,
     error: null,
   });
   expect(Date.parse(h.supervisor.codexAccountsState().rotation!.nextCheckAt)).toBeGreaterThan(

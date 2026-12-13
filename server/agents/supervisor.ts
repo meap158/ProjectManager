@@ -482,6 +482,8 @@ export class AgentSupervisor {
   private codexNextCheckAt = Date.now() + 10_000;
   private codexRotationError: { account: string; message: string } | null = null;
   private switchingCodexSession = new Set<number>();
+  /** Sessions whose automatic switch was refused for want of a conversation, by target login. */
+  private codexSwitchRefused = new Map<number, string>();
   private waitingCodexRuns = new Set<number>();
   private tailCache = new Map<string, { version: string; tail: string | null }>();
   /** What idle sessions' last replies ask you (PM-298), read in the background. */
@@ -633,10 +635,9 @@ export class AgentSupervisor {
             ? 'Automatic switching is off.'
             : !hasWork
               ? 'No running Codex work to switch.'
-              : (this.codexRotationWaitReason() ??
-                (!candidate
-                  ? 'Waiting for fresh verified exhaustion and an eligible account with quota.'
-                  : null)),
+              : !candidate
+                ? 'Waiting for fresh verified exhaustion and an eligible account with quota.'
+                : null,
           error:
             this.codexRotationError?.account === current ? this.codexRotationError.message : null,
         },
@@ -666,11 +667,6 @@ export class AgentSupervisor {
     id: string | null,
     options: { keepRotation?: boolean; activeOnly?: boolean; automatic?: boolean } = {},
   ): CodexAccountsState {
-    if (options.automatic && !this.codexRotationReady())
-      throw new AgentError(
-        409,
-        'Automatic switch is waiting for Codex work and pending input to finish.',
-      );
     const unpinned = this.pinRunningCodexSessions();
     const state = this.withCodexAccounts((accounts) => accounts.setActive(id));
     // A choice in Settings starts a fresh rotation. Auto-switch keeps the accounts it already tried.
@@ -735,6 +731,9 @@ export class AgentSupervisor {
       if (options.skipIds?.has(row.id)) continue;
       if (options.activeOnly && (row.status !== 'running' || row.desired_state !== 'running'))
         continue;
+      // Automatic switches never interrupt a busy or approval-waiting sibling session; it stays
+      // on its isolated CODEX_HOME and catches up on the next tick once it reaches idle or a limit.
+      if (options.automatic && this.codexSessionSwitchBlocker(row) !== null) continue;
       const storedKey = this.storedCodexProfile(row)?.id ?? null;
       const stored = JSON.parse(row.command_json) as { env?: Record<string, string> };
       const targetHome = this.withCodexAccounts((accounts) => accounts.homeForKey(targetKey));
@@ -844,10 +843,10 @@ export class AgentSupervisor {
       throw new AgentError(409, 'Restart already in progress');
     if (options.automatic && (row.status !== 'running' || row.desired_state !== 'running'))
       throw new AgentError(409, 'Session ended before automatic account switching.');
-    if (options.automatic && options.setGlobal !== false && !this.codexRotationReady())
+    if (options.automatic && this.codexSessionSwitchBlocker(row) !== null)
       throw new AgentError(
         409,
-        'Automatic switch is waiting for Codex work and pending input to finish.',
+        'Automatic switch is waiting for this Codex session to finish its turn or pending input.',
       );
     const targetKey = profileId === null || profileId === 'default' ? 'default' : profileId;
     const target = this.withCodexAccounts((accounts) => accounts.profile(targetKey));
@@ -876,6 +875,13 @@ export class AgentSupervisor {
       switchedAccount || willRestart ? this.carryCodexConversation(row, fromHome, runHome) : null;
     if ((switchedAccount || willRestart) && !carriedId) {
       this.switchingCodexSession.delete(id);
+      // Say so in the session's own log, once per target login, so it is visible where the owner looks.
+      if (this.codexSwitchRefused.get(id) !== target.id) {
+        this.codexSwitchRefused.set(id, target.id);
+        this.outputFor(`session:${id}`, row.log_path).append(
+          `\r\n[supervisor] the Codex account changed to ${target.name}, but this session stayed on its current login: its saved conversation could not be found, so a restart would lose it\r\n`,
+        );
+      }
       throw new AgentError(
         409,
         'Cannot identify or carry the exact Codex conversation. Account switch cancelled; no fresh conversation was started.',
@@ -908,6 +914,7 @@ export class AgentSupervisor {
       id,
     );
     this.usageLimits.delete(id);
+    this.codexSwitchRefused.delete(id);
     this.resumeFailed.delete(this.logPathFor('session', id));
     if (!willRestart) {
       this.switchingCodexSession.delete(id);
@@ -1838,6 +1845,30 @@ export class AgentSupervisor {
     setSetting(this.db, key, { ...state, resumesAt, message: 'Waiting for allowance reset' });
   }
 
+  /**
+   * Whether one running Codex session can safely restart onto another login right now.
+   * A session stopped at the CLI's own limit message waits on the prompt and is the one to move,
+   * so its 'input' state is no reason to wait. Any other 'input' may be an approval prompt, and
+   * 'running' is a mid-turn response; those stay on their isolated CODEX_HOME until they finish.
+   */
+  private codexSessionSwitchBlocker(row: SessionRow): string | null {
+    const label = `Codex "${row.name}" (session ${row.id})`;
+    if (this.starting.has(`session:${row.id}`)) return `${label} is starting.`;
+    if (this.restarting.get(row.id)?.phase && this.restarting.get(row.id)?.phase !== 'failed')
+      return `${label} is restarting.`;
+    if (
+      !this.live.has(`session:${row.id}`) ||
+      row.desired_state !== 'running' ||
+      this.queuedInputBytes(row.id)
+    )
+      return `${label} is reconnecting or has queued input.`;
+    const activity = this.sessionActivity(row, this.fileModifiedAt(row.log_path));
+    if (activity === 'running') return `${label} is still working.`;
+    if (activity === 'input' && !this.usageLimits.has(row.id))
+      return `${label} is waiting for your input.`;
+    return null;
+  }
+
   /** The shared login must not restart a turn still finishing after a reported 100%. */
   private codexRotationReady(): boolean {
     return this.codexRotationWaitReason() === null;
@@ -2107,32 +2138,75 @@ export class AgentSupervisor {
       if (shown) this.usageLimits.set(row.id, shown);
       else this.usageLimits.delete(row.id);
     }
-    // Refresh/evaluate once, even without a CLI error. A reported 100% only authorizes a switch
-    // at a safe idle point for every affected process, never while a grace turn is running.
+    // Refresh/evaluate once, even without a CLI error. Switch the active account as soon as a
+    // candidate with quota is available; ready sessions (idle or stopped at the limit) restart
+    // immediately while busy or approval-waiting sessions finish safely on their own CODEX_HOME.
     const choice = rows.length ? switchDecision() : null;
-    if (
-      !this.waitingCodexRuns.size &&
-      choice?.next &&
-      choice.next.id !== choice.currentKey &&
-      this.codexRotationReady()
-    ) {
-      const trigger = rows.find((row) => this.usageLimits.has(row.id)) ?? rows[0]!;
+    let rotatedGlobal = false;
+    if (!this.waitingCodexRuns.size && choice?.next && choice.next.id !== choice.currentKey) {
       const leaving = choice.currentKey;
-      void this.switchSessionCodexAccount(trigger.id, choice.next.id, {
-        continuePrompt: this.usageLimits.has(trigger.id),
-        setGlobal: true,
-        keepRotation: true,
-        automatic: true,
-      })
-        .then(() => {
+      const readyRows = rows.filter((row) => this.codexSessionSwitchBlocker(row) === null);
+      const trigger = readyRows.find((row) => this.usageLimits.has(row.id)) ?? readyRows[0] ?? null;
+      if (trigger) {
+        rotatedGlobal = true;
+        void this.switchSessionCodexAccount(trigger.id, choice.next.id, {
+          continuePrompt: this.usageLimits.has(trigger.id),
+          setGlobal: true,
+          keepRotation: true,
+          automatic: true,
+        })
+          .then(() => {
+            this.codexRotationTried.set(leaving, Date.now());
+            this.codexRotationError = null;
+          })
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : 'Account switch failed';
+            this.codexRotationError = { account: leaving, message };
+            console.error('[agents] automatic Codex account switch:', message);
+          });
+      } else {
+        rotatedGlobal = true;
+        try {
+          this.setActiveCodexAccount(choice.next.id === 'default' ? null : choice.next.id, {
+            keepRotation: true,
+            activeOnly: true,
+            automatic: true,
+          });
           this.codexRotationTried.set(leaving, Date.now());
           this.codexRotationError = null;
-        })
-        .catch((error: unknown) => {
+        } catch (error: unknown) {
           const message = error instanceof Error ? error.message : 'Account switch failed';
           this.codexRotationError = { account: leaving, message };
           console.error('[agents] automatic Codex account switch:', message);
+        }
+      }
+    }
+    // Catch up any running Codex session that was deferred while busy or waiting for input once
+    // that session reaches idle or a usage limit on its old account.
+    if (!rotatedGlobal && !this.waitingCodexRuns.size && this.codexAccounts?.autoSwitchEnabled()) {
+      const activeKey = this.codexAccounts.selectedId();
+      const targetHome = this.codexAccounts.homeForKey(activeKey);
+      for (const row of rows) {
+        if (this.switchingCodexSession.has(row.id)) continue;
+        if (this.codexSessionSwitchBlocker(row) !== null) continue;
+        // Refused once for want of a conversation: do not retry every tick for the same login.
+        if (this.codexSwitchRefused.get(row.id) === activeKey) continue;
+        const storedKey = this.storedCodexProfile(row)?.id ?? null;
+        const stored = JSON.parse(row.command_json) as { env?: Record<string, string> };
+        if (storedKey === activeKey && stored.env?.CODEX_HOME === targetHome) continue;
+        if (storedKey === null && activeKey === 'default') continue;
+        this.switchingCodexSession.add(row.id);
+        void this.switchSessionCodexAccount(row.id, activeKey === 'default' ? null : activeKey, {
+          continuePrompt: this.usageLimits.has(row.id),
+          setGlobal: false,
+          keepRotation: true,
+          automatic: true,
+        }).catch((error: unknown) => {
+          this.switchingCodexSession.delete(row.id);
+          const message = error instanceof Error ? error.message : 'Account switch failed';
+          console.error('[agents] deferred Codex account catch-up:', message);
         });
+      }
     }
     for (const row of rows) {
       if (this.switchingCodexSession.has(row.id)) continue;
@@ -3665,38 +3739,10 @@ export class AgentSupervisor {
               .prepare('SELECT status, log_path FROM agent_runs WHERE id = ?')
               .get(row.id) as { status: string; log_path: string } | undefined;
             if (!latest || latest.status !== 'running' || latest.log_path !== row.log_path) return;
-            let next =
+            const next =
               !live.stoppedByUser && this.codexAccounts.autoSwitchEnabled()
                 ? this.codexAccounts.nextUnused(codexProfile.id, tried, Date.now(), true)
                 : null;
-            if (next && !this.codexRotationReady()) {
-              log.append(
-                '\n[supervisor] account switch waiting for Codex work and pending input to finish\n',
-              );
-              const ready = await this.waitForCodexRotation(row, codexProfile.id);
-              if (this.closed) return;
-              const still = this.db
-                .prepare('SELECT status, log_path FROM agent_runs WHERE id = ?')
-                .get(row.id) as { status: string; log_path: string } | undefined;
-              if (!still || still.status !== 'running' || still.log_path !== row.log_path) return;
-              if (ready) {
-                await this.codexAccounts.refreshUsage().catch(() => undefined);
-                if (this.closed) return;
-                const refreshed = this.db
-                  .prepare('SELECT status, log_path FROM agent_runs WHERE id = ?')
-                  .get(row.id) as { status: string; log_path: string } | undefined;
-                if (
-                  !refreshed ||
-                  refreshed.status !== 'running' ||
-                  refreshed.log_path !== row.log_path
-                )
-                  return;
-                next =
-                  this.codexAccounts.autoSwitchEnabled() && !live.stoppedByUser
-                    ? this.codexAccounts.nextUnused(codexProfile.id, tried, Date.now(), true)
-                    : null;
-              } else next = null;
-            }
             if (next && next.id !== codexProfile.id) {
               this.codexRotationTried.set(codexProfile.id, Date.now());
               try {
