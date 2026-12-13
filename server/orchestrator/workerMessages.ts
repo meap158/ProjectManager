@@ -47,6 +47,8 @@ export interface WorkerMessage {
   answeredAt?: string | null;
   /** Never delivered, and why (the session ended). */
   dropped?: string;
+  /** The orchestrator has been told it was dropped (PM-1547). */
+  droppedSeen?: boolean;
 }
 
 /** Messages a worker may send its orchestrator in an hour. */
@@ -119,7 +121,7 @@ export function updateMessages(
   db: Db,
   orchestratorId: string,
   ids: readonly number[],
-  patch: Partial<Pick<WorkerMessage, 'deliveredAt' | 'answeredAt' | 'dropped'>>,
+  patch: Partial<Pick<WorkerMessage, 'deliveredAt' | 'answeredAt' | 'dropped' | 'droppedSeen'>>,
 ) {
   if (!ids.length) return;
   const wanted = new Set(ids);

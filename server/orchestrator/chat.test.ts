@@ -1,3 +1,4 @@
+import { addMessage, updateMessages } from './workerMessages.js';
 import {
   mkdirSync,
   mkdtempSync,
@@ -1382,6 +1383,28 @@ describe('worker messages and goals (PM-432, PM-433)', () => {
     await expect(t.call('reply_worker', { messageId: sent.messageId, text: 'ok' })).rejects.toThrow(
       /one-shot process/,
     );
+    t.db.close();
+  });
+
+  it('tells the orchestrator once about a message that never arrived (PM-1547)', async () => {
+    const t = setup();
+    t.sessions.push(worker({ tailState: 'idle' }));
+    const m = addMessage(t.db, {
+      orchestratorId: 'master-1',
+      sessionId: 7,
+      cardId: null,
+      direction: 'to_worker',
+      kind: 'message',
+      text: 'Take PM-1',
+    });
+    updateMessages(t.db, 'master-1', [m.id], { dropped: 'the session ended' });
+    type Overview = { workerMessages: { notDelivered?: { id: number; why: string }[] } };
+    const first = (await t.call('overview', {})) as Overview;
+    expect(first.workerMessages.notDelivered).toEqual([
+      expect.objectContaining({ id: m.id, why: 'the session ended' }),
+    ]);
+    const second = (await t.call('overview', {})) as Overview;
+    expect(second.workerMessages.notDelivered).toBeUndefined();
     t.db.close();
   });
 
