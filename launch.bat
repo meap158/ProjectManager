@@ -8,7 +8,7 @@ rem machine (PM-332). A normal exit, Ctrl+C or a failed start (exit code 1) ends
 cd /d "%~dp0"
 set PM_RESTARTS=0
 :start
-node scripts\launch.mjs %*
+node scripts\run-app.mjs %*
 set PM_CODE=%ERRORLEVEL%
 if not "%PM_CODE%"=="-1" exit /b %PM_CODE%
 if %PM_RESTARTS% GEQ 10 exit /b %PM_CODE%

@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 $restarts = 0
 while ($true) {
-  node scripts/launch.mjs @args
+  node scripts/run-app.mjs @args
   $code = $LASTEXITCODE
   if ($code -ne -1 -or $restarts -ge 10) { exit $code }
   $restarts++

@@ -11,12 +11,12 @@
     "port": 5180
   },
   "scripts": {
-    "launch": "node scripts/launch.mjs",
+    "launch": "node scripts/run-app.mjs",
     "owner:pages": "node scripts/owner-pages.mjs",
     "prose:audit": "node scripts/prose-audit.mjs",
-    "dev": "node scripts/launch.mjs",
+    "dev": "node scripts/run-app.mjs",
     "build": "node scripts/build.mjs",
-    "start": "node scripts/launch.mjs --prod",
+    "start": "node scripts/run-app.mjs --prod",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

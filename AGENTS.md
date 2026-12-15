@@ -20,7 +20,7 @@ anything.
 
 | Path                           | What lives there                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `scripts/launch.mjs`           | One-command launcher: prerequisite checks, free-port search, process-tree cleanup          |
+| `scripts/launch.mjs`           | One-command launcher: prerequisite checks, free-port search, process-tree cleanup. Started through `scripts/run-app.mjs` so its command line never contains "launch.mjs" |
 | `server/index.ts`              | HTTP bootstrap. Dev: Vite middleware on the same port. Prod: serves `dist/client`          |
 | `server/app.ts`                | Hono API (`/api/*`), validation (zod), security middleware                                 |
 | `server/store.ts`              | All project/card SQL. Routes never touch the DB directly                                   |
@@ -143,7 +143,13 @@ anything.
   port match (`node.exe`, `*launch.mjs*`, `*dev*`, whatever listens on 3000 or 5180): other
   projects on this machine run the same tools and the same script names, and one such cleanup in
   another project ended ProjectManager's launcher. `launch.bat`/`launch.ps1` restart the launcher
-  when it is ended from outside, but do not rely on that.
+  when it is ended from outside, but do not rely on that. It happened again on 2026-12-16: a session
+  in another project ran `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object
+  { $_.CommandLine -match 'wp-playground|launch.mjs' } | ... taskkill /T /F`, which ended the
+  launcher and the server under it every 20 minutes or so, with no line in `server-crashes.log`
+  (a forced kill leaves exit code 1, which the restart loop reads as a failed start). The launcher
+  is now started as `scripts/run-app.mjs`, so that filter no longer finds it. Never put
+  "launch.mjs" back into a start command, and keep `npm run launch` pointing at `run-app.mjs`.
 - Errors: API errors are `{ error: string }` with a fitting status code. The UI shows them in
   `.error-banner`. Log unexpected server errors with a `[area]` prefix.
 
