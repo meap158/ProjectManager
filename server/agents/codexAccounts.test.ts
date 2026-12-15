@@ -295,6 +295,75 @@ describe('CodexAccounts (PM-164)', () => {
     );
   });
 
+  describe('pruneConversationCopies', () => {
+    const id = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b30';
+    const hourAhead = () => Date.now() + 60 * 60_000;
+    function setup() {
+      const accounts = new CodexAccounts(tmpDir, db);
+      const homes = ['A', 'B', 'C'].map((name) => {
+        const saved = accounts.importAccount(name, JSON.stringify({ access_token: `t-${name}` }));
+        return accounts.profile(saved.accounts.find((a) => a.name === name)!.id).home;
+      });
+      const place = (home: string, text: string, seconds: number) => {
+        const file = path.join(home, 'sessions', '2026', `rollout-2026-${id}.jsonl`);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, text);
+        utimesSync(file, seconds, seconds);
+        return file;
+      };
+      return { accounts, homes, place };
+    }
+
+    it('removes the copies in logins that are not kept, and nothing else', () => {
+      const { accounts, homes, place } = setup();
+      const files = homes.map((home) => place(home, '{"n":1}\n', 1_000));
+      const original = place(defaultCodexHome, '{"n":1}\n', 1_000);
+      const result = accounts.pruneConversationCopies(id, [homes[0]!], hourAhead());
+      expect(result.removed).toBe(2);
+      expect(existsSync(files[0]!)).toBe(true);
+      expect(existsSync(files[1]!)).toBe(false);
+      expect(existsSync(files[2]!)).toBe(false);
+      // The regular CLI home is never touched.
+      expect(existsSync(original)).toBe(true);
+    });
+
+    it('keeps a newer copy even in a login that is not kept', () => {
+      const { accounts, homes, place } = setup();
+      place(homes[0]!, '{"n":1}\n', 1_000);
+      const newer = place(homes[1]!, '{"n":1}\n{"n":2}\n', 2_000);
+      expect(accounts.pruneConversationCopies(id, [homes[0]!], hourAhead()).removed).toBe(0);
+      expect(existsSync(newer)).toBe(true);
+    });
+
+    it('removes nothing when no kept login holds the conversation', () => {
+      const { accounts, homes, place } = setup();
+      const other = place(homes[1]!, '{"n":1}\n', 1_000);
+      expect(accounts.pruneConversationCopies(id, [homes[0]!], hourAhead()).removed).toBe(0);
+      expect(existsSync(other)).toBe(true);
+    });
+
+    it('leaves a copy that was written in the last ten minutes', () => {
+      const { accounts, homes, place } = setup();
+      place(homes[0]!, '{"n":1}\n', 1_000);
+      const fresh = place(homes[1]!, '{"n":1}\n', 1_000);
+      expect(accounts.pruneConversationCopies(id, [homes[0]!]).removed).toBe(0);
+      expect(existsSync(fresh)).toBe(true);
+    });
+
+    it('forgets the resume point of a copy it removed', () => {
+      const { accounts, homes, place } = setup();
+      place(defaultCodexHome, '{"n":1}\n', 1_000);
+      place(homes[0]!, '{"n":1}\n', 1_000);
+      expect(accounts.carryConversation(defaultCodexHome, homes[1]!, id)).toBe(true);
+      const copy = accounts.findRollout(homes[1]!, id)!;
+      const state = () => JSON.stringify(accounts['copyState']());
+      expect(state()).toContain(path.basename(homes[1]!));
+      accounts.pruneConversationCopies(id, [homes[0]!], hourAhead());
+      expect(existsSync(copy)).toBe(false);
+      expect(state()).not.toContain(path.basename(homes[1]!));
+    });
+  });
+
   it('copies only the lines a rollout gained since the last sync', () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const target = accounts.profile(

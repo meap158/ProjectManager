@@ -799,6 +799,43 @@ export class AgentSupervisor {
     return this.codexSwitchTail;
   }
 
+  /**
+   * Drops the copies of a conversation that earlier switches left in other saved logins, a minute
+   * after the move so it never competes with the copy and restart. Kept: the login the session
+   * now runs on, the one it came from (switching back then only appends), the selected login, and
+   * any login another session still uses for the same conversation.
+   */
+  private scheduleCodexCopyPrune(conversation: string, fromHome: string, toHome: string): void {
+    const timer = setTimeout(() => {
+      if (this.closed || !this.codexAccounts) return;
+      try {
+        const keep: string[] = [fromHome, toHome];
+        const selected = this.codexAccounts.homeForKey(this.codexAccounts.selectedId());
+        if (selected) keep.push(selected);
+        const rows = this.db
+          .prepare(
+            `SELECT command_json, resume_json FROM agent_sessions WHERE provider_id = 'codex'`,
+          )
+          .all() as unknown as { command_json: string; resume_json: string | null }[];
+        for (const row of rows) {
+          if (!row.command_json.includes(conversation) && !row.resume_json?.includes(conversation))
+            continue;
+          const home = (JSON.parse(row.command_json) as { env?: Record<string, string> }).env
+            ?.CODEX_HOME;
+          if (home) keep.push(home);
+        }
+        const result = this.codexAccounts.pruneConversationCopies(conversation, keep);
+        if (result.removed)
+          console.log(
+            `[agents] codex: removed ${result.removed} old copies of a conversation (${Math.round(result.bytes / 1e6)} MB)`,
+          );
+      } catch (error) {
+        console.warn('[agents] codex copy cleanup:', (error as Error).message);
+      }
+    }, 60_000);
+    timer.unref();
+  }
+
   /** A newer login change replaces switches that have not started yet. */
   private dropQueuedCodexSwitches(): void {
     for (const id of this.queuedCodexSwitches.keys()) this.switchingCodexSession.delete(id);
@@ -966,6 +1003,7 @@ export class AgentSupervisor {
     this.usageLimits.delete(id);
     this.codexSwitchRefused.delete(id);
     this.resumeFailed.delete(this.logPathFor('session', id));
+    if (carriedId && movedHome) this.scheduleCodexCopyPrune(carriedId, fromHome, runHome);
     if (!willRestart) {
       this.switchingCodexSession.delete(id);
       return this.getSession(id)!;

@@ -837,6 +837,60 @@ export class CodexAccounts {
     return carried;
   }
 
+  /**
+   * Removes the copies of one conversation that earlier switches left in saved logins nobody uses
+   * it from. Every switch copies a rollout (up to a few GB) and nothing took the old copies away,
+   * so the data drive filled and the next switch failed. Only copies inside the saved logins'
+   * homes are ever removed, never the regular CLI home. A copy stays when its home is in
+   * `keepHomes`, when it is the newest (so the newest data is never the one removed), or when it
+   * changed in the last ten minutes; and nothing is removed unless a kept copy exists.
+   */
+  pruneConversationCopies(
+    id: string,
+    keepHomes: readonly string[],
+    now = Date.now(),
+  ): { removed: number; bytes: number } {
+    const none = { removed: 0, bytes: 0 };
+    if (!/^[0-9a-f-]{16,}$/i.test(id)) return none;
+    const keep = new Set(keepHomes.map(normalPath));
+    keep.add(normalPath(this.defaultHome()));
+    const copies: { home: string; file: string; mtime: number; ctime: number; size: number }[] = [];
+    const homes = [this.defaultHome(), ...this.readRegistry().accounts.map((a) => this.home(a.id))];
+    for (const home of homes) {
+      const file = this.findRollout(home, id);
+      if (!file) continue;
+      try {
+        const stat = statSync(file);
+        copies.push({ home, file, mtime: stat.mtimeMs, ctime: stat.ctimeMs, size: stat.size });
+      } catch {
+        // Gone while scanning.
+      }
+    }
+    const newest = Math.max(0, ...copies.map((copy) => copy.mtime));
+    const kept = copies.filter((copy) => keep.has(normalPath(copy.home)) && copy.size > 0);
+    if (!kept.length) return none;
+    // The kept copies must be as new as any: otherwise the newest one stays as well.
+    const keptNewest = Math.max(...kept.map((copy) => copy.mtime));
+    const state = this.copyState();
+    let removed = 0;
+    let bytes = 0;
+    for (const copy of copies) {
+      if (keep.has(normalPath(copy.home))) continue;
+      if (keptNewest < newest && copy.mtime >= newest) continue;
+      if (now - Math.max(copy.mtime, copy.ctime) < 10 * 60_000) continue;
+      try {
+        rmSync(copy.file, { force: true });
+        delete state[normalPath(copy.file)];
+        removed += 1;
+        bytes += copy.size;
+      } catch {
+        // Left in place; the next switch tries again.
+      }
+    }
+    if (removed) this.saveCopyState();
+    return { removed, bytes };
+  }
+
   /** Carry only Codex's explicit trust for this exact directory into a managed profile. */
   carryFolderTrust(fromHome: string, toHome: string, cwd: string): void {
     if (

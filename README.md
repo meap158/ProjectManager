@@ -361,8 +361,9 @@ card reaches Review or Done the next one in the queue takes over.
   waiting; a working session is never interrupted by a switch.
 - **Batch CLI choices.** Apply detected attention-menu choices across sessions.
 
-Closing ProjectManager (or a crash) ends every session's process within about 20 seconds, so no
-agent keeps running unseen. Resuming a conversation does not preserve an in-flight command.
+Closing ProjectManager (or a crash) ends every session's process after about 5 minutes without a
+server, so no agent keeps running unseen. A restart or a short outage inside that time keeps them
+running and they reattach. Resuming a conversation does not preserve an in-flight command.
 
 <details>
 <summary><b>Board tools for agents</b> (MCP)</summary>

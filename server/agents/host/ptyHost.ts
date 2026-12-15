@@ -40,9 +40,12 @@ import {
 /**
  * No server attached for this long means ProjectManager is gone, however it ended: every session
  * is ended rather than left running unseen (each is an agent CLI using CPU and memory). Long
- * enough to ride out a dev restart (tsx watch), which reconnects within a few seconds.
+ * enough to ride out whatever stops the server for a while: a dev restart, a half-saved edit that
+ * stops it loading until the next save, or a launcher restarted by hand. At 20 seconds every one
+ * of those ended every session mid-turn (35 or more at once, PM-1547). Sessions that outlive the
+ * outage are simply reattached on the next start, with no relaunch and no conversation copy.
  */
-const ORPHAN_MS = Number(process.env.PM_HOST_ORPHAN_MS) || 20_000; // Env override for tests.
+const ORPHAN_MS = Number(process.env.PM_HOST_ORPHAN_MS) || 5 * 60_000; // Env override for tests.
 const CHECK_MS = Math.min(5_000, ORPHAN_MS / 2);
 
 interface HostedSession {

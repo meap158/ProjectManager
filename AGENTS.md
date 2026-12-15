@@ -201,8 +201,10 @@ anything.
   3221225786 is a console Ctrl+C or close sent to every process on the console. A "heap out of memory" at a
   small heap means the machine ran out of memory, not the app. A server that is alive but silent is a
   freeze: `[watchdog] main thread unresponsive` lines in `server-crashes.log` give its stack
-  (`server/freezeWatchdog.ts`), and the agent host ends every session 20s after losing the server, so a
-  freeze looks like all sessions dying at once (`no server attached` in `agent-host.log`). Code is in
+  (`server/freezeWatchdog.ts`), and the agent host ends every session 5 minutes after losing the server
+  (`no server attached` in `agent-host.log`; it was 20s until 2026-12-16, when restarts and half-saved
+  edits kept ending 35 sessions at once). The server stopping without a trace in
+  `server-crashes.log` means it was killed from outside; check `agent-host.log` for when. Code is in
   `server/crashForensics.ts`.
 
 - PM-1110: the scanner's file list (`server/analysis/fileList.ts`, `scc.ts`) skips linked git worktrees
