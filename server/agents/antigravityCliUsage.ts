@@ -104,16 +104,6 @@ function jsonCandidates(output: string): string[] {
   return [output.trim(), ...lines];
 }
 
-/** "Claude and GPT models" -> "Claude & GPT", "Gemini Models" -> "Gemini". */
-function shortGroupName(name: string): string {
-  return (
-    name
-      .replace(/\s+models?$/iu, '')
-      .replace(/\s+and\s+/giu, ' & ')
-      .trim() || name
-  );
-}
-
 export function parseAgyUsageOutput(
   output: string,
   requestedAt = Date.now(),
@@ -135,14 +125,13 @@ export function parseAgyUsageOutput(
       updatedAt: new Date(requestedAt).toISOString(),
     };
     const windows = new Map<'fiveHour' | 'weekly', UsageWindow>();
-    // agy limits each model group on its own (Gemini, Claude and GPT). One combined window would
-    // show the worse group's number under a name that matches neither /usage line, so with
-    // several groups each gets its own windows. The combined numbers above still drive rotation.
-    const groups = answer.data.command.data.groups;
-    const perGroup = groups.filter((g) => g.name && g.buckets?.length).length > 1;
-    const groupWindows: UsageWindow[] = [];
 
-    for (const group of groups) {
+    // agy limits each model group on its own. Gemini is the one the app's sessions run on, so its
+    // numbers are the account's usage; the Claude and GPT group (a separate quota) is left out
+    // unless agy reports no Gemini group at all.
+    const allGroups = answer.data.command.data.groups;
+    const gemini = allGroups.filter((g) => /gemini/iu.test(g.name ?? ''));
+    for (const group of gemini.length ? gemini : allGroups) {
       for (const bucket of group.buckets ?? []) {
         if (bucket.disabled || bucket.remaining_fraction === undefined) continue;
         const label = (bucket.window || bucket.id || '').toLowerCase();
@@ -169,13 +158,6 @@ export function parseAgyUsageOutput(
             : null;
 
         usage[key] = Math.max(usage[key] ?? 0, Math.round(usedPercent));
-        if (perGroup && group.name)
-          groupWindows.push({
-            label: `${shortGroupName(group.name)} ${key === 'weekly' ? 'weekly' : '5-hour'}`,
-            windowMinutes,
-            usedPercent,
-            resetsAt,
-          });
         if (!windows.has(key) || usedPercent > windows.get(key)!.usedPercent) {
           windows.set(key, {
             label: key === 'weekly' ? 'Weekly' : '5-hour',
@@ -194,7 +176,7 @@ export function parseAgyUsageOutput(
             providerId: 'antigravity',
             source: 'Antigravity CLI',
             asOf: usage.updatedAt!,
-            windows: perGroup && groupWindows.length ? groupWindows : [...windows.values()],
+            windows: [...windows.values()],
           }
         : null,
     };

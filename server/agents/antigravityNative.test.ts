@@ -502,40 +502,32 @@ it('puts the saved login back into the unified entry agy reads first, and builds
   expect(unified).toBe(uni('a@example.com'));
 });
 
-it('reports each agy model group on its own instead of one combined window', () => {
+it('reads only the Gemini group of agy usage, not the Claude and GPT one', () => {
   const bucket = (id: string, window: string, remaining: number, reset?: string) => ({
     id,
     window,
     remaining_fraction: remaining,
     ...(reset ? { reset_time: reset } : {}),
   });
-  const sample = JSON.stringify({
-    status: 'SUCCESS',
-    command: {
-      name: 'usage',
-      data: {
-        groups: [
-          {
-            name: 'Gemini Models',
-            buckets: [
-              bucket('g-weekly', 'weekly', 0.8, '2099-01-05T00:00:00Z'),
-              bucket('g-5h', '5h', 0.9, '2099-01-01T00:00:00Z'),
-            ],
-          },
-          {
-            name: 'Claude and GPT models',
-            buckets: [bucket('t-weekly', 'weekly', 0.5, '2099-01-09T00:00:00Z')],
-          },
-        ],
-      },
-    },
-  });
-  const parsed = parseAgyUsageOutput(sample, Date.UTC(2026, 11, 13));
-  // Combined numbers (used for rotation) stay the worst group.
-  expect(parsed?.usage).toMatchObject({ fiveHour: 10, weekly: 50 });
+  const output = (groups: unknown[]) =>
+    JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups } } });
+  const gemini = {
+    name: 'Gemini Models',
+    buckets: [
+      bucket('g-weekly', 'weekly', 0.8, '2099-01-05T00:00:00Z'),
+      bucket('g-5h', '5h', 0.9, '2099-01-01T00:00:00Z'),
+    ],
+  };
+  const other = {
+    name: 'Claude and GPT models',
+    buckets: [bucket('t-weekly', 'weekly', 0.5, '2099-01-09T00:00:00Z')],
+  };
+  const parsed = parseAgyUsageOutput(output([gemini, other]), Date.UTC(2026, 11, 13));
+  expect(parsed?.usage).toMatchObject({ fiveHour: 10, weekly: 20 });
   expect(parsed?.limits?.windows.map((w) => [w.label, Math.round(w.usedPercent)])).toEqual([
-    ['Gemini weekly', 20],
-    ['Gemini 5-hour', 10],
-    ['Claude & GPT weekly', 50],
+    ['Weekly', 20],
+    ['5-hour', 10],
   ]);
+  // No Gemini group reported: fall back to what agy did report.
+  expect(parseAgyUsageOutput(output([other]), Date.UTC(2026, 11, 13))?.usage.weekly).toBe(50);
 });
