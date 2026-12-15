@@ -273,6 +273,28 @@ describe('CodexAccounts (PM-164)', () => {
     expect(readFileSync(accounts.findRollout(target.home, id)!, 'utf8')).toBe(text + '\n' + text);
   });
 
+  it('says the disk is full, not that the conversation is missing, when the copy cannot be written', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const target = accounts.profile(
+      accounts.importAccount('Full', JSON.stringify({ access_token: 'test-token' })).accounts[0]!
+        .id,
+    );
+    const id = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b16';
+    const file = path.join(defaultCodexHome, 'sessions', '2026', `rollout-2026-${id}.jsonl`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '{"n":1}\n');
+    vi.spyOn(accounts as unknown as { filteredCopy(): void }, 'filteredCopy').mockImplementation(
+      () => {
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), {
+          code: 'ENOSPC',
+        });
+      },
+    );
+    expect(() => accounts.carryConversation(defaultCodexHome, target.home, id)).toThrow(
+      /disk is full/,
+    );
+  });
+
   it('copies only the lines a rollout gained since the last sync', () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const target = accounts.profile(

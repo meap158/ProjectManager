@@ -907,7 +907,13 @@ export class CodexAccounts {
       // A copy is dated like its original, so it never looks newer than the thing it came from.
       utimesSync(dest, origin.atime, origin.mtime);
       return true;
-    } catch {
+    } catch (error) {
+      // A full disk is not "no conversation": say so, or the owner hunts for a missing file.
+      if ((error as NodeJS.ErrnoException).code === 'ENOSPC')
+        throw new CodexAccountError(
+          409,
+          "The disk is full, so the Codex conversation could not be copied to the other login. Free space on the drive that holds ProjectManager's data folder, then restart the session.",
+        );
       return false;
     }
   }

@@ -962,7 +962,13 @@ export class AgentSupervisor {
         fromHome,
       );
     if (!id) return null;
-    if (!this.codexAccounts.carryConversation(fromHome, toHome, id)) return null;
+    try {
+      if (!this.codexAccounts.carryConversation(fromHome, toHome, id)) return null;
+    } catch (error) {
+      // Keep the reason (a full disk) instead of reporting a missing conversation.
+      if (error instanceof CodexAccountError) throw new AgentError(error.status, error.message);
+      throw error;
+    }
     this.codexAccounts.carryFolderTrust(fromHome, toHome, row.cwd);
     return id;
   }
