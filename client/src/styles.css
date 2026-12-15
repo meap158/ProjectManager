@@ -1467,6 +1467,18 @@ a.t:hover {
 .settings-cli-item.is-expandable > .settings-cli-row {
   cursor: pointer;
 }
+.settings-cli-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .settings-cli-expand-btn {
   display: inline-flex;
   align-items: center;

@@ -85,6 +85,18 @@ export function SettingsPage() {
       value === 'antigravity' ||
       value === 'grok',
   );
+  // Saved logins per CLI, for the number beside each Accounts button. Read again when a drawer
+  // opens or closes, since that is when accounts get added or removed.
+  const [savedCounts, setSavedCounts] = useState<Partial<Record<string, number>>>({});
+  useEffect(() => {
+    let live = true;
+    void api.savedAccountCounts().then((counts) => {
+      if (live) setSavedCounts(counts);
+    });
+    return () => {
+      live = false;
+    };
+  }, [expandedCliId]);
   const [error, setError] = useState<string | null>(null);
   // Plan usage limits per CLI (PM-17) and the clock for "resets in …".
   const limits = useAgentLimits();
@@ -262,6 +274,14 @@ export function SettingsPage() {
                             title={`Switch or manage saved ${p.name} accounts`}
                           >
                             <span>Accounts</span>
+                            {savedCounts[p.id] !== undefined && (
+                              <span
+                                className="settings-cli-count"
+                                title={`${savedCounts[p.id]} saved ${p.name} account${savedCounts[p.id] === 1 ? '' : 's'}`}
+                              >
+                                {savedCounts[p.id]}
+                              </span>
+                            )}
                             <span className="blist-caret" aria-hidden="true" />
                           </button>
                         )}

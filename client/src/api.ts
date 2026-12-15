@@ -804,6 +804,21 @@ export const api = {
   getAntigravityAccounts: () =>
     request<AntigravityAccountsState>('GET', '/agents/antigravity-accounts'),
   getGrokAccounts: () => request<NativeAccountsState>('GET', '/agents/grok-accounts?refresh=stale'),
+  /** How many logins are saved per CLI, read without asking any account service for usage. */
+  savedAccountCounts: async (): Promise<Partial<Record<string, number>>> => {
+    const read = (path: string) =>
+      request<{ accounts?: unknown[] }>('GET', path).then(
+        (state) => state.accounts?.length,
+        () => undefined,
+      );
+    const [claude, codex, grok, antigravity] = await Promise.all([
+      read('/agents/claude-accounts'),
+      read('/agents/codex-accounts'),
+      read('/agents/grok-accounts'),
+      read('/agents/antigravity-accounts'),
+    ]);
+    return { claude, codex, grok, antigravity };
+  },
   refreshGrokAccounts: () => request<NativeAccountsState>('POST', '/agents/grok-accounts/usage'),
   refreshGrokAccount: (id: string) =>
     request<NativeAccountsState>('POST', `/agents/grok-accounts/${encodeURIComponent(id)}/usage`),
