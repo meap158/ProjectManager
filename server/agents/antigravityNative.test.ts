@@ -447,3 +447,57 @@ it('parses agy usage --json output and skips disabled buckets', () => {
     resetsAt: '2099-01-01T00:00:00.000Z',
   });
 });
+
+it('puts the saved login back into the unified entry agy reads first, and clears it when none is saved', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-unified-'));
+  dirs.push(root);
+  let plain: string | null = null;
+  let unified: string | null = null;
+  const uni = (email: string) =>
+    JSON.stringify({
+      token: {
+        access_token: 'u-' + email,
+        refresh_token: 'ur-' + email,
+        expiry: '2099-01-01T00:00:00Z',
+      },
+      id_token_email: email,
+      unified: true,
+    });
+  const store = {
+    read: async () => plain,
+    write: async (raw: string) => {
+      plain = raw;
+    },
+    readUnified: async () => unified,
+    writeUnified: async (raw: string) => {
+      unified = raw;
+    },
+    clearUnified: async () => {
+      unified = null;
+    },
+  };
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+  );
+  const a = credential('a@example.com'),
+    b = credential('b@example.com');
+  plain = a;
+  unified = uni('a@example.com');
+  await service.saveCurrent();
+  const bId = (await service.import(b)).accounts.find((x) => x.email === 'b@example.com')!.id;
+  const aId = (await service.state()).accounts.find((x) => x.email === 'a@example.com')!.id;
+  // b has no unified copy yet: switching must not leave a's unified entry behind.
+  await service.switch(bId);
+  expect(plain).toBe(b);
+  expect(unified).toBeNull();
+  // Switching back restores a's own unified entry.
+  await service.switch(aId);
+  expect(plain).toBe(a);
+  expect(unified).toBe(uni('a@example.com'));
+  // Plain login already right but unified still another login's: repaired.
+  unified = uni('b@example.com');
+  await service.switch(aId);
+  expect(unified).toBe(uni('a@example.com'));
+});

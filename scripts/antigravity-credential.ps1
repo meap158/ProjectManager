@@ -20,7 +20,8 @@ public static class PMAgyCredential {
 '@
 try {
  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
- $target = 'gemini:antigravity'
+ # agy 0.x reads the "-unified" entry first and only falls back to the plain one.
+ $target = if ($request.target -eq 'unified') { 'gemini:antigravity-unified' } else { 'gemini:antigravity' }
  if ($request.operation -eq 'read') { @{ raw = [PMAgyCredential]::Get($target) } | ConvertTo-Json -Compress }
  elseif ($request.operation -eq 'write') { [PMAgyCredential]::Set($target, [string]$request.raw); '{"ok":true}' }
  elseif ($request.operation -eq 'rollback-empty') { [PMAgyCredential]::Remove($target); '{"ok":true}' }

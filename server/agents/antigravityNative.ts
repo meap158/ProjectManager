@@ -61,10 +61,15 @@ export interface AgyStore {
   read(): Promise<string | null>;
   write(raw: string): Promise<void>;
   rollbackEmpty?(): Promise<void>;
+  /** The "-unified" entry agy reads first. Absent in stores that only know the plain entry. */
+  readUnified?(): Promise<string | null>;
+  writeUnified?(raw: string): Promise<void>;
+  clearUnified?(): Promise<void>;
 }
 async function credentialBridge(
   operation: 'read' | 'write' | 'rollback-empty',
   raw?: string,
+  target?: 'unified',
 ): Promise<string | null> {
   if (process.platform !== 'win32')
     throw new Error('Native Antigravity credential switching currently requires Windows.');
@@ -105,7 +110,7 @@ async function credentialBridge(
     child.on('close', (code) =>
       done(code === 0 ? undefined : new Error('Credential store unavailable.')),
     );
-    child.stdin.end(JSON.stringify({ operation, raw }));
+    child.stdin.end(JSON.stringify({ operation, raw, target }));
   });
 }
 export class NativeAntigravityAccounts {
@@ -128,6 +133,13 @@ export class NativeAntigravityAccounts {
       },
       rollbackEmpty: async () => {
         await credentialBridge('rollback-empty');
+      },
+      readUnified: () => credentialBridge('read', undefined, 'unified'),
+      writeUnified: async (raw) => {
+        await credentialBridge('write', raw, 'unified');
+      },
+      clearUnified: async () => {
+        await credentialBridge('rollback-empty', undefined, 'unified');
       },
     },
     private readonly request: typeof fetch = fetch,
@@ -195,6 +207,48 @@ export class NativeAntigravityAccounts {
     const decipher = createDecipheriv('aes-256-gcm', this.key(), bytes.subarray(0, 12));
     decipher.setAuthTag(bytes.subarray(12, 28));
     return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+  }
+  private unifiedFile(id: string) {
+    return path.join(this.root, id + '.unified.enc');
+  }
+  private loadUnified(id: string): string | null {
+    try {
+      const file = this.unifiedFile(id);
+      if (!/^acct_[a-f0-9]{24}$/.test(id) || !existsSync(file)) return null;
+      const bytes = readFileSync(file);
+      const decipher = createDecipheriv('aes-256-gcm', this.key(), bytes.subarray(0, 12));
+      decipher.setAuthTag(bytes.subarray(12, 28));
+      return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(
+        'utf8',
+      );
+    } catch {
+      return null;
+    }
+  }
+  private lastUnifiedCapture = new Map<string, number>();
+  /**
+   * agy reads the "-unified" Credential Manager entry before the plain one, so a switch that only
+   * writes the plain entry leaves agy (and its /usage) on the previous login. Keep a copy of the
+   * unified entry next to each saved login, taken while that login is the live one, and put it back
+   * on switch. Matched by email because the unified token is not the plain one. Best effort.
+   */
+  private async captureUnified(raw: string, force = false) {
+    if (!this.store.readUnified) return;
+    try {
+      const meta = identity(raw);
+      const last = this.lastUnifiedCapture.get(meta.id) ?? 0;
+      if (!force && Date.now() - last < 5 * 60_000 && existsSync(this.unifiedFile(meta.id))) return;
+      this.lastUnifiedCapture.set(meta.id, Date.now());
+      if (!this.registry().some((a) => a.id === meta.id)) return;
+      const unified = await this.store.readUnified();
+      if (!unified || !meta.email) return;
+      const parsed = parseAgyCredential(unified);
+      if (parsed.id_token_email?.toLowerCase() !== meta.email.toLowerCase()) return;
+      if (this.loadUnified(meta.id) === unified) return;
+      this.atomic(this.unifiedFile(meta.id), this.encrypt(unified));
+    } catch {
+      // Housekeeping only.
+    }
   }
   private async current() {
     const keyring = await this.store.read();
@@ -271,7 +325,10 @@ export class NativeAntigravityAccounts {
   async state(refreshStale = false): Promise<AntigravityAccountsState> {
     const raw = await this.current();
     const active = raw ? identity(raw).id : null;
-    if (raw && !this.busy) this.syncLive(raw);
+    if (raw && !this.busy) {
+      this.syncLive(raw);
+      await this.captureUnified(raw);
+    }
     const saved = this.registry();
     const accounts = saved.map((row) => {
       try {
@@ -320,6 +377,7 @@ export class NativeAntigravityAccounts {
       const raw = await this.current();
       if (!raw) throw new Error('Sign in with agy first, then save the current login.');
       this.snapshot(raw, name);
+      await this.captureUnified(raw, true);
       return this.state();
     });
   }
@@ -336,10 +394,16 @@ export class NativeAntigravityAccounts {
       const id = this.snapshot(old);
       if (identity(this.decrypt(id)).id !== id)
         throw new Error('Saved login could not be checked.');
+      await this.captureUnified(old, true);
       const oldMirror = existsSync(this.tokenFile) ? readFileSync(this.tokenFile) : null;
+      const oldUnified = this.store.readUnified
+        ? await this.store.readUnified().catch(() => null)
+        : null;
       try {
         if (!this.store.rollbackEmpty) throw new Error('unsupported');
         await this.store.rollbackEmpty();
+        // Signing out must clear the unified entry too, or agy stays signed in as this login.
+        if (this.store.clearUnified) await this.store.clearUnified();
         rmSync(this.tokenFile, { force: true });
         if (await this.store.read()) throw new Error('still signed in');
         mkdirSync(this.root, { recursive: true, mode: 0o700 });
@@ -347,6 +411,7 @@ export class NativeAntigravityAccounts {
       } catch {
         try {
           await this.store.write(old);
+          if (oldUnified && this.store.writeUnified) await this.store.writeUnified(oldUnified);
           if (oldMirror) this.atomic(this.tokenFile, oldMirror);
         } catch {
           throw new Error(
@@ -370,18 +435,42 @@ export class NativeAntigravityAccounts {
       const raw = this.decrypt(id);
       parseAgyCredential(raw);
       const old = await this.current();
-      if (old && identity(old).id === id) return this.state();
+      if (old && identity(old).id === id) {
+        // Already the plain login, but agy may still be reading another login's unified entry.
+        try {
+          const unified = this.store.readUnified ? await this.store.readUnified() : null;
+          const want = identity(raw).email.toLowerCase();
+          const have = unified ? parseAgyCredential(unified).id_token_email?.toLowerCase() : null;
+          if (unified && want && have !== want) {
+            const own = this.loadUnified(id);
+            if (own && this.store.writeUnified) await this.store.writeUnified(own);
+            else if (this.store.clearUnified) await this.store.clearUnified();
+          }
+        } catch {
+          // Best effort: the plain login is already right.
+        }
+        return this.state();
+      }
       if (old) {
         this.snapshot(old);
         this.atomic(path.join(this.root, 'previous.enc'), this.encrypt(old));
+        await this.captureUnified(old, true);
       }
       const oldMirror = existsSync(this.tokenFile) ? readFileSync(this.tokenFile) : null;
+      const oldUnified = this.store.readUnified
+        ? await this.store.readUnified().catch(() => null)
+        : null;
       // Prepare the file before changing the keyring. Both stores must agree on success.
       mkdirSync(path.dirname(this.tokenFile), { recursive: true, mode: 0o700 });
       const prepared = this.tokenFile + '.pm-next';
       writeFileSync(prepared, raw, { mode: 0o600 });
       try {
         await this.store.write(raw);
+        // agy reads the unified entry first: give it this login's own, or clear the other
+        // login's so agy falls back to the plain entry written above.
+        const targetUnified = this.loadUnified(id);
+        if (targetUnified && this.store.writeUnified) await this.store.writeUnified(targetUnified);
+        else if (this.store.clearUnified) await this.store.clearUnified();
         renameSync(prepared, this.tokenFile);
         const checked = await this.store.read();
         if (!checked || checked !== raw || identity(checked).id !== id)
@@ -392,6 +481,13 @@ export class NativeAntigravityAccounts {
           if (old) await this.store.write(old);
           else if (this.store.rollbackEmpty) await this.store.rollbackEmpty();
           else restored = false;
+        } catch {
+          restored = false;
+        }
+        try {
+          if (oldUnified && this.store.writeUnified) await this.store.writeUnified(oldUnified);
+          else if (this.store.clearUnified && this.store.readUnified)
+            await this.store.clearUnified();
         } catch {
           restored = false;
         }
@@ -428,6 +524,7 @@ export class NativeAntigravityAccounts {
       if (!rows.some((a) => a.id === id)) throw new Error('Account not found.');
       this.saveRegistry(rows.filter((a) => a.id !== id));
       rmSync(path.join(this.root, id + '.enc'), { force: true });
+      rmSync(this.unifiedFile(id), { force: true });
       this.quota.delete(id);
       return this.state();
     });
