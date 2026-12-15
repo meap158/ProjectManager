@@ -65,9 +65,13 @@ it('reads workspace quota without using or changing the refresh token', async ()
   try {
     writeFileSync(file, auth);
     request.mockResolvedValueOnce(Response.json({ ...usage, account_id: 'team' }));
+    request.mockResolvedValueOnce(
+      Response.json({ accounts: { team: { account: { name: 'Acme', structure: 'workspace' } } } }),
+    );
     const result = await readCodexAccountUsage(home);
     expect(result.status).toBe('fresh');
     expect(result.limits?.windows[0]?.usedPercent).toBe(42);
+    expect(result.workspaceName).toBe('Acme');
     expect(request).toHaveBeenCalledWith(
       'https://chatgpt.com/backend-api/wham/usage',
       expect.objectContaining({
@@ -79,10 +83,26 @@ it('reads workspace quota without using or changing the refresh token', async ()
     expect((await readCodexAccountUsage(home)).status).toBe('unavailable');
     request.mockResolvedValueOnce(new Response(null, { status: 401 }));
     expect((await readCodexAccountUsage(home)).status).toBe('expired');
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(4);
     expect(readFileSync(file, 'utf8')).toBe(auth);
   } finally {
     request.mockRestore();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it('reads a team workspace name from the account service, and nothing for a personal login', async () => {
+  const reply = (accounts: unknown) =>
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ accounts })));
+  reply({
+    ws1: { account: { name: ' Gearinc ', structure: 'workspace' } },
+    me: { account: { name: null, structure: 'personal' } },
+  });
+  const { readCodexWorkspaceName } = await import('./accountUsage.js');
+  expect(await readCodexWorkspaceName('t', 'ws1')).toBe('Gearinc');
+  expect(await readCodexWorkspaceName('t', 'me')).toBeNull();
+  expect(await readCodexWorkspaceName('t', 'missing')).toBeNull();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no', { status: 500 }));
+  expect(await readCodexWorkspaceName('t', 'ws1')).toBeNull();
+  vi.restoreAllMocks();
 });

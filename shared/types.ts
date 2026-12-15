@@ -470,6 +470,8 @@ export interface CodexAccount {
   /** Non-secret account label extracted from JWT claims (e.g. email or "API key"), if any. */
   email?: string | null;
   plan?: string | null;
+  /** Name of the team or business workspace this login is in, read with its usage. */
+  workspace?: string | null;
   /** Latest locally recorded usage windows for this account profile, if any. */
   limits?: import('./limits.js').ProviderLimits | null;
 }
@@ -494,6 +496,7 @@ export interface CodexAccountsState {
     available: boolean;
     email?: string | null;
     plan?: string | null;
+    workspace?: string | null;
     limits?: import('./limits.js').ProviderLimits | null;
   };
 }

@@ -6857,13 +6857,21 @@ body.is-reordering-rows {
 /* Stable account columns without forcing long emails to widen the panel. */
 .codex-account-heading {
   display: grid;
-  grid-template-columns: minmax(0, 210px) auto minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 260px) auto minmax(0, 1fr);
+  align-items: start;
   gap: 8px;
 }
 .codex-account-identity {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* Plan, workspace and active tags always sit on their own line under the name, left-aligned. */
+.codex-account-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
 }
 .codex-account-auto-switch {
   display: inline-flex;

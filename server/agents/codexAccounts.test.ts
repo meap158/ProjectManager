@@ -1359,3 +1359,29 @@ describe('CodexAccounts usage per account (PM-173)', () => {
     expect(copy.usageStatus).toBe('fresh');
   });
 });
+
+describe('Codex workspace name', () => {
+  it('shows the workspace read with usage on its account row, and keeps it when a later read lacks it', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'pm-ws-'));
+    const db = openDb(':memory:');
+    const accounts = new CodexAccounts(root, db);
+    const state = accounts.importAccount('Team', '{"OPENAI_API_KEY":"fixture"}');
+    const id = state.accounts[0]!.id;
+    const at = new Date().toISOString();
+    await accounts.refreshUsage(async () => ({
+      status: 'unavailable',
+      limits: null,
+      checkedAt: at,
+      workspaceName: 'Gearinc',
+    }));
+    expect(accounts.state().accounts.find((a) => a.id === id)?.workspace).toBe('Gearinc');
+    await accounts.refreshUsage(async () => ({
+      status: 'unavailable',
+      limits: null,
+      checkedAt: at,
+    }));
+    expect(accounts.state().accounts.find((a) => a.id === id)?.workspace).toBe('Gearinc');
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+});

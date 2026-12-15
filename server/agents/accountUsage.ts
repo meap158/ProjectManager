@@ -7,6 +7,8 @@ export interface AccountUsageResult {
   status: 'fresh' | 'expired' | 'unavailable' | 'unsupported';
   limits: ProviderLimits | null;
   checkedAt: string;
+  /** The business or team workspace name this login is in, when it is in one. */
+  workspaceName?: string | null;
 }
 
 export function parseAccountLimits(result: unknown, now = Date.now()): ProviderLimits | null {
@@ -60,6 +62,35 @@ export function parseAccountLimits(result: unknown, now = Date.now()): ProviderL
     : null;
 }
 
+/**
+ * The name of the team or business workspace a login belongs to. The login token only calls it
+ * "Personal", so it comes from the account service. Null for a personal login or on any failure.
+ */
+export async function readCodexWorkspaceName(
+  token: string,
+  workspace: string,
+): Promise<string | null> {
+  try {
+    const response = await fetch('https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27', {
+      headers: { Authorization: `Bearer ${token}`, 'ChatGPT-Account-Id': workspace },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const body = (await response.json()) as {
+      accounts?: Record<string, { account?: { name?: unknown; structure?: unknown } } | undefined>;
+    };
+    const account = body.accounts?.[workspace]?.account;
+    const name = typeof account?.name === 'string' ? account.name.trim() : '';
+    return account?.structure === 'workspace' && name ? name.slice(0, 80) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read the same usage endpoint as Codex without giving a helper the refresh token. */
 export async function readCodexAccountUsage(home: string): Promise<AccountUsageResult> {
   const checkedAt = new Date().toISOString();
@@ -98,6 +129,7 @@ export async function readCodexAccountUsage(home: string): Promise<AccountUsageR
       >;
     };
     if (body.account_id != null && body.account_id !== workspace) return result('unavailable');
+    const workspaceName = await readCodexWorkspaceName(token, workspace);
     const window = (key: string) => {
       const value = body.rate_limit?.[key];
       return (
@@ -111,7 +143,7 @@ export async function readCodexAccountUsage(home: string): Promise<AccountUsageR
     const limits = parseAccountLimits({
       rateLimits: { primary: window('primary_window'), secondary: window('secondary_window') },
     });
-    return result(limits ? 'fresh' : 'unavailable', limits);
+    return { ...result(limits ? 'fresh' : 'unavailable', limits), workspaceName };
   } catch {
     return result('unavailable');
   }

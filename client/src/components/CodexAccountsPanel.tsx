@@ -627,14 +627,22 @@ export function CodexAccountsPanel({
                     · {state.defaultAccount.email}
                   </span>
                 )}
-                {state.defaultAccount?.plan && (
-                  <>
-                    {' '}
-                    <span className="badge">{state.defaultAccount.plan}</span>
-                  </>
+                {(state.defaultAccount?.plan ||
+                  state.defaultAccount?.workspace ||
+                  defaultIsActive) && (
+                  <span className="codex-account-tags">
+                    {state.defaultAccount?.plan && (
+                      <span className="badge">{state.defaultAccount.plan}</span>
+                    )}
+                    {state.defaultAccount?.workspace && (
+                      <span className="badge" title="Workspace this login is in">
+                        {state.defaultAccount.workspace}
+                      </span>
+                    )}
+                    {/* Active tag sits with the name, never in the action button row (mobile). */}
+                    {defaultIsActive && <span className="badge badge-done">active</span>}
+                  </span>
                 )}
-                {/* Active tag sits with the name, never in the action button row (mobile). */}
-                {defaultIsActive && <span className="badge badge-done">active</span>}
                 {state.defaultAccount && !state.defaultAccount.available && (
                   <span className="faint" style={{ fontSize: 12.5 }}>
                     {' '}
@@ -802,14 +810,18 @@ export function CodexAccountsPanel({
                                 · {acc.email}
                               </span>
                             )}
-                            {acc.plan && (
-                              <>
-                                {' '}
-                                <span className="badge">{acc.plan}</span>
-                              </>
+                            {(acc.plan || acc.workspace || isActive) && (
+                              <span className="codex-account-tags">
+                                {acc.plan && <span className="badge">{acc.plan}</span>}
+                                {acc.workspace && (
+                                  <span className="badge" title="Workspace this login is in">
+                                    {acc.workspace}
+                                  </span>
+                                )}
+                                {/* Active tag sits with the name, never in the action button row (mobile). */}
+                                {isActive && <span className="badge badge-done">active</span>}
+                              </span>
                             )}
-                            {/* Active tag sits with the name, never in the action button row (mobile). */}
-                            {isActive && <span className="badge badge-done">active</span>}
                           </span>
                           {!isClaude && state.autoSwitch && (
                             <label className="codex-account-auto-switch">

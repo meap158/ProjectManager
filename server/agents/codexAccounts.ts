@@ -167,8 +167,10 @@ export class CodexAccounts {
               return;
             // A failed read keeps the last known numbers, labelled with the failure.
             const known = this.knownUsage(home)?.limits;
+            const workspaceName = result.workspaceName ?? this.knownUsage(home)?.workspaceName;
             this.usage.set(home, {
               ...(result.limits || !known ? result : { ...result, limits: known }),
+              ...(workspaceName ? { workspaceName } : {}),
               owner,
             });
           }),
@@ -257,7 +259,12 @@ export class CodexAccounts {
       current?.status === 'fresh' && !usageIsFresh(current.checkedAt, now)
         ? ('stale' as const)
         : (current?.status ?? (limits ? ('stale' as const) : ('not_loaded' as const)));
-    return { limits, usageStatus, usageCheckedAt: limits?.asOf ?? current?.checkedAt ?? null };
+    return {
+      limits,
+      usageStatus,
+      usageCheckedAt: limits?.asOf ?? current?.checkedAt ?? null,
+      workspace: current?.workspaceName ?? null,
+    };
   }
   private readonly root: string;
 
