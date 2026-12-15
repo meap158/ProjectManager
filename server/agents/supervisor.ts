@@ -167,6 +167,8 @@ export const MAX_PARALLEL_RUNS = Math.max(
   1,
   Math.min(4, Math.floor(os.availableParallelism() / 4)),
 );
+/** Pause between sessions when a login change moves many of them, so the server stays responsive. */
+const CODEX_SWITCH_GAP_MS = 2_000;
 const MAX_QUEUE_ENTRIES = 500;
 const MAX_QUEUE_BYTES = 256 * 1024;
 const RUN_DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -482,6 +484,15 @@ export class AgentSupervisor {
   private codexNextCheckAt = Date.now() + 10_000;
   private codexRotationError: { account: string; message: string } | null = null;
   private switchingCodexSession = new Set<number>();
+  /**
+   * Sessions waiting for their turn after a login change, each with the token of its own wait. A
+   * switch copies the conversation (up to a few GB, blocking the server) and restarts the CLI, so
+   * doing every session at once froze the app and started dozens of CLIs together. A newer switch
+   * drops what is still waiting and plans again from the current login.
+   */
+  private queuedCodexSwitches = new Map<number, symbol>();
+  private codexSwitchTail: Promise<void> = Promise.resolve();
+  private codexSwitchesPending = 0;
   /** Sessions whose automatic switch was refused for want of a conversation, by target login. */
   private codexSwitchRefused = new Map<number, string>();
   private waitingCodexRuns = new Set<number>();
@@ -730,6 +741,7 @@ export class AgentSupervisor {
     } = {},
   ): void {
     const profileId = targetKey === 'default' ? null : targetKey;
+    this.dropQueuedCodexSwitches();
     const rows = this.db
       .prepare(`SELECT * FROM agent_sessions WHERE provider_id = 'codex'`)
       .all() as unknown as SessionRow[];
@@ -751,15 +763,46 @@ export class AgentSupervisor {
         row.desired_state === 'running' ||
         row.status === 'running';
       if (willRestart) this.switchingCodexSession.add(row.id);
-      void this.switchSessionCodexAccount(row.id, profileId, {
-        continuePrompt: !!options.automatic && this.usageLimits.has(row.id),
-        setGlobal: false,
-        automatic: options.automatic,
-      }).catch((error: Error) => {
-        this.switchingCodexSession.delete(row.id);
-        console.error('[agents] codex account switch:', error);
-      });
+      this.queueCodexSwitch(row.id, () =>
+        this.switchSessionCodexAccount(row.id, profileId, {
+          continuePrompt: !!options.automatic && this.usageLimits.has(row.id),
+          setGlobal: false,
+          automatic: options.automatic,
+        }).catch((error: Error) => {
+          this.switchingCodexSession.delete(row.id);
+          console.error('[agents] codex account switch:', error);
+        }),
+      );
     }
+  }
+
+  /** Runs one session's switch after the ones queued before it, with a pause so the server breathes. */
+  private queueCodexSwitch(id: number, run: () => Promise<unknown>): void {
+    const token = Symbol(`codex-switch-${id}`);
+    this.queuedCodexSwitches.set(id, token);
+    const turn = async () => {
+      if (this.queuedCodexSwitches.get(id) !== token) return;
+      this.queuedCodexSwitches.delete(id);
+      await run();
+      await new Promise((resolve) => setTimeout(resolve, CODEX_SWITCH_GAP_MS));
+    };
+    // With nothing ahead of it a switch starts at once, as before; only the rest wait.
+    this.codexSwitchesPending += 1;
+    const job = this.codexSwitchesPending === 1 ? turn() : this.codexSwitchTail.then(turn);
+    this.codexSwitchTail = job.finally(() => {
+      this.codexSwitchesPending -= 1;
+    });
+  }
+
+  /** Resolves once every queued login switch has run (tests, shutdown). */
+  codexSwitchesSettled(): Promise<void> {
+    return this.codexSwitchTail;
+  }
+
+  /** A newer login change replaces switches that have not started yet. */
+  private dropQueuedCodexSwitches(): void {
+    for (const id of this.queuedCodexSwitches.keys()) this.switchingCodexSession.delete(id);
+    this.queuedCodexSwitches.clear();
   }
 
   setCodexAccountOrder(ids: string[]): CodexAccountsState {

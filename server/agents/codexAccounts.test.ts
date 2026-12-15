@@ -965,6 +965,8 @@ describe('CodexAccounts (PM-164)', () => {
         .accounts.find((a) => a.name === 'Other')!.id;
       await supervisor.switchSessionCodexAccount(second, otherId);
       await supervisor.switchSessionCodexAccount(first, accountId);
+      // The other sessions follow one at a time, so wait for the queue.
+      await supervisor.codexSwitchesSettled();
 
       const homes = [first, second].map((id) => {
         const row = db
@@ -998,6 +1000,73 @@ describe('CodexAccounts (PM-164)', () => {
       await supervisor.shutdown();
     }
   });
+  it('moves sessions to a new login one at a time, and a newer choice replaces the waiting ones', async () => {
+    const supervisor = new AgentSupervisor(db, path.join(tmpDir, 'logs'), { dataDir: tmpDir });
+    try {
+      await supervisor.ready;
+      writeFileSync(path.join(defaultCodexHome, 'auth.json'), '{"OPENAI_API_KEY":"sk-default"}\n');
+      const idOf = (name: string) =>
+        supervisor
+          .importCodexAccount(name, JSON.stringify({ OPENAI_API_KEY: `sk-${name}` }))
+          .accounts.find((a) => a.name === name)!.id;
+      const accountA = idOf('First');
+      const accountB = idOf('Second');
+      const projectId = insertProject(db, 'switch-queue', path.join(tmpDir, 'proj-queue'));
+      const conversation = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b21';
+      const folder = path.join(defaultCodexHome, 'sessions', '2026', '10', '18');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, `rollout-${conversation}.jsonl`), '{}\n');
+      const ids = ['one', 'two', 'three'].map((name) =>
+        Number(
+          db
+            .prepare(
+              `INSERT INTO agent_sessions
+                 (project_id, name, provider_id, command_json, resume_json, cwd, status,
+                  desired_state, supervise, created_at, started_at, log_path)
+               VALUES (?, ?, 'codex', ?, ?, ?, 'exited', 'stopped', 0, ?, ?, ?)`,
+            )
+            .run(
+              projectId,
+              name,
+              JSON.stringify({
+                command: ['codex'],
+                env: { CODEX_HOME: defaultCodexHome },
+                codexAccountId: 'default',
+              }),
+              JSON.stringify(['codex', 'resume', conversation]),
+              path.join(tmpDir, 'proj-queue'),
+              '2026-10-18T00:00:00.000Z',
+              '2026-10-18T00:00:00.000Z',
+              path.join(tmpDir, 'logs', `${name}.log`),
+            ).lastInsertRowid,
+        ),
+      );
+      // The login stored on the session (getSession reports the Settings choice instead).
+      const login = (id: number) =>
+        (
+          JSON.parse(
+            (
+              db.prepare('SELECT command_json FROM agent_sessions WHERE id = ?').get(id) as {
+                command_json: string;
+              }
+            ).command_json,
+          ) as { codexAccountId?: string }
+        ).codexAccountId;
+
+      await supervisor.switchSessionCodexAccount(ids[0]!, accountA);
+      // The first waiting session starts at once; the third waits behind it.
+      expect(login(ids[1]!)).toBe(accountA);
+      expect(login(ids[2]!)).toBe('default');
+
+      // Choosing another login before the third has had its turn replaces its move.
+      await supervisor.switchSessionCodexAccount(ids[0]!, accountB);
+      await supervisor.codexSwitchesSettled();
+      expect(ids.map(login)).toEqual([accountB, accountB, accountB]);
+    } finally {
+      await supervisor.shutdown();
+    }
+  });
+
   it('reads the selected saved login from its own credential home', async () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const saved = accounts.importAccount(
