@@ -448,7 +448,7 @@ it('parses agy usage --json output and skips disabled buckets', () => {
   });
 });
 
-it('puts the saved login back into the unified entry agy reads first, and clears it when none is saved', async () => {
+it('puts the saved login back into the unified entry agy reads first, and builds one when none is saved', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-unified-'));
   dirs.push(root);
   let plain: string | null = null;
@@ -488,10 +488,10 @@ it('puts the saved login back into the unified entry agy reads first, and clears
   await service.saveCurrent();
   const bId = (await service.import(b)).accounts.find((x) => x.email === 'b@example.com')!.id;
   const aId = (await service.state()).accounts.find((x) => x.email === 'a@example.com')!.id;
-  // b has no unified copy yet: switching must not leave a's unified entry behind.
+  // b has no unified copy yet: one is built from its plain login, never left as a's.
   await service.switch(bId);
   expect(plain).toBe(b);
-  expect(unified).toBeNull();
+  expect(JSON.parse(unified!)).toMatchObject({ unified: true, id_token_email: 'b@example.com' });
   // Switching back restores a's own unified entry.
   await service.switch(aId);
   expect(plain).toBe(a);

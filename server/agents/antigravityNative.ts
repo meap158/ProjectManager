@@ -225,6 +225,24 @@ export class NativeAntigravityAccounts {
       return null;
     }
   }
+  /** A unified entry for a login that has none saved: the plain login in the unified shape. */
+  private synthUnified(raw: string) {
+    const c = parseAgyCredential(raw) as Record<string, unknown> & {
+      token: Record<string, unknown>;
+    };
+    return JSON.stringify({
+      token: {
+        access_token: c.token.access_token,
+        token_type: c.token.token_type ?? 'Bearer',
+        refresh_token: c.token.refresh_token,
+        expiry: c.token.expiry,
+      },
+      auth_method: c.auth_method ?? 'consumer',
+      unified: true,
+      id_token_email: c.id_token_email ?? identity(raw).email,
+      ...(typeof c.writer_id === 'string' ? { writer_id: c.writer_id } : {}),
+    });
+  }
   private lastUnifiedCapture = new Map<string, number>();
   /**
    * agy reads the "-unified" Credential Manager entry before the plain one, so a switch that only
@@ -442,9 +460,8 @@ export class NativeAntigravityAccounts {
           const want = identity(raw).email.toLowerCase();
           const have = unified ? parseAgyCredential(unified).id_token_email?.toLowerCase() : null;
           if (unified && want && have !== want) {
-            const own = this.loadUnified(id);
-            if (own && this.store.writeUnified) await this.store.writeUnified(own);
-            else if (this.store.clearUnified) await this.store.clearUnified();
+            if (this.store.writeUnified)
+              await this.store.writeUnified(this.loadUnified(id) ?? this.synthUnified(raw));
           }
         } catch {
           // Best effort: the plain login is already right.
@@ -466,11 +483,10 @@ export class NativeAntigravityAccounts {
       writeFileSync(prepared, raw, { mode: 0o600 });
       try {
         await this.store.write(raw);
-        // agy reads the unified entry first: give it this login's own, or clear the other
-        // login's so agy falls back to the plain entry written above.
-        const targetUnified = this.loadUnified(id);
-        if (targetUnified && this.store.writeUnified) await this.store.writeUnified(targetUnified);
-        else if (this.store.clearUnified) await this.store.clearUnified();
+        // agy reads the unified entry first and does not fall back to the plain one (cleared, it
+        // reports signed out): give it this login's own copy, or one built from the plain login.
+        if (this.store.writeUnified)
+          await this.store.writeUnified(this.loadUnified(id) ?? this.synthUnified(raw));
         renameSync(prepared, this.tokenFile);
         const checked = await this.store.read();
         if (!checked || checked !== raw || identity(checked).id !== id)
