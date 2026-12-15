@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   utimesSync,
@@ -293,6 +294,25 @@ describe('CodexAccounts (PM-164)', () => {
     expect(() => accounts.carryConversation(defaultCodexHome, target.home, id)).toThrow(
       /disk is full/,
     );
+  });
+
+  it('keeps one path that follows the selected login, for CLIs that cannot change their environment', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const make = (name: string) => {
+      const saved = accounts.importAccount(name, JSON.stringify({ access_token: `t-${name}` }));
+      return saved.accounts.find((a) => a.name === name)!.id;
+    };
+    const first = make('Follow A');
+    const second = make('Follow B');
+    accounts.setActive(first);
+    const link = accounts.currentHomeLink();
+    expect(link).toBe(path.join(tmpDir, 'codex-current'));
+    expect(realpathSync(link)).toBe(realpathSync(accounts.profile(first).home));
+    // The same path now leads to the other login; the folder it used to lead to is untouched.
+    accounts.setActive(second);
+    expect(accounts.currentHomeLink()).toBe(link);
+    expect(realpathSync(link)).toBe(realpathSync(accounts.profile(second).home));
+    expect(existsSync(path.join(accounts.profile(first).home, 'auth.json'))).toBe(true);
   });
 
   describe('pruneConversationCopies', () => {

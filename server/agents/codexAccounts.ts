@@ -9,9 +9,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  rmdirSync,
   renameSync,
   statSync,
+  symlinkSync,
   rmSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -360,7 +364,45 @@ export class CodexAccounts {
       const registry = this.readRegistry();
       this.writeRegistry({ ...registry, activeProfileId: normalized });
     }
+    this.currentHomeLink();
     return this.state();
+  }
+
+  /**
+   * A fixed path that always leads to the selected login's home (a junction, which needs no admin
+   * rights on Windows). Claude, Grok and other sessions call the `codex` CLI as a subagent for
+   * images and reviews and get this as CODEX_HOME. Their environment cannot change once they run,
+   * so a path of an account folder went stale at the next switch: the session kept calling Codex on
+   * a login whose workspace was out of credits until someone restarted it. Repointed on every
+   * switch; falls back to the home itself when no link can be made.
+   */
+  currentHomeLink(): string {
+    const target = this.selectedProfile().home;
+    const link = path.join(this.dataDir, 'codex-current');
+    try {
+      const same = (() => {
+        try {
+          return normalPath(realpathSync(link)) === normalPath(realpathSync(target));
+        } catch {
+          return false;
+        }
+      })();
+      if (same) return link;
+      try {
+        // Removes the link itself, never the folder it points at.
+        unlinkSync(link);
+      } catch {
+        try {
+          rmdirSync(link);
+        } catch {
+          // Not there yet.
+        }
+      }
+      symlinkSync(target, link, 'junction');
+      return link;
+    } catch {
+      return target;
+    }
   }
 
   /** The saved profile holding the login in ~/.codex/auth.json. */

@@ -3151,11 +3151,12 @@ export class AgentSupervisor {
         }
       }
       // Other agents (Claude, Grok...) call the `codex` CLI as a subagent (image generation, review).
-      // Give their shell the app's selected Codex login so it is not "Not logged in". It is read fresh
-      // at every launch, never stored, so an account switch reaches them on their next relaunch.
+      // Give their shell the app's selected Codex login so it is not "Not logged in". The path is a
+      // link that follows the selection, never stored, so an account switch reaches them at once
+      // instead of leaving them on the login they started with.
       if (row.provider_id !== 'codex' && !env.CODEX_HOME && this.codexAccounts) {
         try {
-          env.CODEX_HOME = this.codexAccounts.selectedProfile().home;
+          env.CODEX_HOME = this.codexAccounts.currentHomeLink();
         } catch {
           // No saved Codex login: leave the CLI's own default.
         }
