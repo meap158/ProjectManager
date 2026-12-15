@@ -2239,8 +2239,25 @@ export class AgentSupervisor {
       const leaving = choice.currentKey;
       const readyRows = rows.filter((row) => this.codexSessionSwitchBlocker(row) === null);
       const trigger = readyRows.find((row) => this.usageLimits.has(row.id)) ?? readyRows[0] ?? null;
+      // Moves the shared login without restarting a trigger session. Each session then moves or
+      // stays on its own: one whose conversation cannot be carried never holds the others back.
+      const switchGlobally = () => {
+        try {
+          this.setActiveCodexAccount(choice.next!.id === 'default' ? null : choice.next!.id, {
+            keepRotation: true,
+            activeOnly: true,
+            automatic: true,
+          });
+          this.codexRotationTried.set(leaving, Date.now());
+          this.codexRotationError = null;
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : 'Account switch failed';
+          this.codexRotationError = { account: leaving, message };
+          console.error('[agents] automatic Codex account switch:', message);
+        }
+      };
+      rotatedGlobal = true;
       if (trigger) {
-        rotatedGlobal = true;
         void this.switchSessionCodexAccount(trigger.id, choice.next.id, {
           continuePrompt: this.usageLimits.has(trigger.id),
           setGlobal: true,
@@ -2253,24 +2270,15 @@ export class AgentSupervisor {
           })
           .catch((error: unknown) => {
             const message = error instanceof Error ? error.message : 'Account switch failed';
+            // The trigger's own conversation could not move: switch the login anyway and let
+            // the other sessions follow, rather than leave every session on the exhausted login.
+            if (message.startsWith('Cannot identify or carry the exact Codex conversation'))
+              return switchGlobally();
             this.codexRotationError = { account: leaving, message };
             console.error('[agents] automatic Codex account switch:', message);
           });
       } else {
-        rotatedGlobal = true;
-        try {
-          this.setActiveCodexAccount(choice.next.id === 'default' ? null : choice.next.id, {
-            keepRotation: true,
-            activeOnly: true,
-            automatic: true,
-          });
-          this.codexRotationTried.set(leaving, Date.now());
-          this.codexRotationError = null;
-        } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : 'Account switch failed';
-          this.codexRotationError = { account: leaving, message };
-          console.error('[agents] automatic Codex account switch:', message);
-        }
+        switchGlobally();
       }
     }
     // Catch up any running Codex session that was deferred while busy or waiting for input once

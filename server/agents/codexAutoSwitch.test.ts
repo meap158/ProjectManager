@@ -475,7 +475,7 @@ it('finds Antigravity sessions on an older login after a server restart', async 
   const id = h.add();
   h.db
     .prepare(
-      "UPDATE agent_sessions SET provider_id='antigravity', resume_json='[\"agy\",\"--conversation\",\"abc\"]' WHERE id=?",
+      'UPDATE agent_sessions SET provider_id=\'antigravity\', resume_json=\'["agy","--conversation","abc"]\' WHERE id=?',
     )
     .run(id);
   const inside = h.inside as unknown as {
@@ -494,4 +494,24 @@ it('finds Antigravity sessions on an older login after a server restart', async 
   login.mockReturnValue('b@example.com');
   tick();
   expect(restart).toHaveBeenCalledWith(id);
+});
+it('still moves the login when the trigger session cannot carry its conversation', async () => {
+  const h = await setup();
+  h.add();
+  await h.quota();
+  h.switchAccount.mockRejectedValueOnce(
+    new Error('Cannot identify or carry the exact Codex conversation. Account switch cancelled.'),
+  );
+  const global = vi
+    .spyOn(h.supervisor, 'setActiveCodexAccount')
+    .mockReturnValue(h.accounts.state());
+  h.inside.tickContinuation();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(global).toHaveBeenCalledWith(
+    h.target,
+    expect.objectContaining({ automatic: true, activeOnly: true }),
+  );
+  expect(h.supervisor.codexAccountsState().rotation?.error).toBeNull();
 });
