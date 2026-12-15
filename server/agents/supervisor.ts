@@ -3112,6 +3112,16 @@ export class AgentSupervisor {
           resume = this.saveResume(row.id, [command[0], 'resume', id]);
         }
       }
+      // Other agents (Claude, Grok...) call the `codex` CLI as a subagent (image generation, review).
+      // Give their shell the app's selected Codex login so it is not "Not logged in". It is read fresh
+      // at every launch, never stored, so an account switch reaches them on their next relaunch.
+      if (row.provider_id !== 'codex' && !env.CODEX_HOME && this.codexAccounts) {
+        try {
+          env.CODEX_HOME = this.codexAccounts.selectedProfile().home;
+        } catch {
+          // No saved Codex login: leave the CLI's own default.
+        }
+      }
       const launch = command;
       const note = (text: string) =>
         this.outputFor(key, row.log_path).append(`
