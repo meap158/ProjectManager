@@ -1210,6 +1210,32 @@ describe('CodexAccounts (PM-164)', () => {
     expect(used()).toEqual({ A: 100, B: 10 });
   });
 
+  it('gives up on a usage read that never answers, so later refreshes are not stuck behind it', async () => {
+    vi.useFakeTimers();
+    try {
+      const login = JSON.stringify({
+        tokens: { id_token: makeJwt({ email: 'a@example.com' }), access_token: 'a' },
+      });
+      writeFileSync(path.join(defaultCodexHome, 'auth.json'), login);
+      const accounts = new CodexAccounts(tmpDir, db);
+      accounts.importAccount('A', login);
+      const stuck = accounts.refreshUsage(() => new Promise(() => undefined));
+      expect(accounts.state().usageRefreshing).toBe(true);
+      await vi.advanceTimersByTimeAsync(46_000);
+      await stuck;
+      expect(accounts.state().usageRefreshing).toBe(false);
+      // A new refresh starts and completes normally.
+      const fresh = await accounts.refreshUsage(async () => ({
+        status: 'unavailable',
+        limits: null,
+        checkedAt: new Date().toISOString(),
+      }));
+      expect(fresh.usageRefreshing).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps in-flight quota attributed to its credential home after switching', async () => {
     const login = (email: string) =>
       JSON.stringify({ tokens: { id_token: makeJwt({ email }), access_token: email } });

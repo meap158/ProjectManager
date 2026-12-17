@@ -46,6 +46,8 @@ export const CODEX_REAUTH_MESSAGE =
   'Codex could not renew this login. Sign in to the intended workspace and save it in Settings > Agent CLIs > Codex > Accounts. Then start the session again.';
 /** Opening the accounts panel re-reads usage older than this, in the background. */
 export const USAGE_MAX_AGE_MS = ACCOUNT_USAGE_MAX_AGE_MS;
+/** Longest one account's usage read may take before it is given up on (each fetch already has 15s). */
+const USAGE_READ_TIMEOUT_MS = 45_000;
 
 /** Managed profiles are installed into the live auth.json, even if the CLI prefers a keyring. */
 export function withCodexCredentialStore(command: string[], profileId?: string): string[] {
@@ -162,13 +164,33 @@ export class CodexAccounts {
           homes.slice(i, i + 2).map(async (home) => {
             const owner = this.usageIdentity(home);
             const revision = this.credentialRevision;
-            const result = await reader(home);
+            // One read that never answers must not hold every later refresh behind it: the
+            // refresh in flight is shared, so a single stuck read left "refreshing" on for good.
+            let timer: NodeJS.Timeout | undefined;
+            const result = await Promise.race([
+              reader(home),
+              new Promise<AccountUsageResult>((resolve) => {
+                timer = setTimeout(() => {
+                  console.error(`[codex-accounts] usage read timed out for ${path.basename(home)}`);
+                  resolve({
+                    status: 'unavailable',
+                    limits: null,
+                    checkedAt: new Date().toISOString(),
+                  });
+                }, USAGE_READ_TIMEOUT_MS);
+                timer.unref();
+              }),
+            ]).finally(() => clearTimeout(timer));
             if (
               !owner ||
               revision !== this.credentialRevision ||
               owner !== this.usageIdentity(home)
-            )
+            ) {
+              console.error(
+                `[codex-accounts] usage result dropped for ${path.basename(home)}: login changed during the read`,
+              );
               return;
+            }
             // A failed read keeps the last known numbers, labelled with the failure.
             const known = this.knownUsage(home)?.limits;
             const workspaceName = result.workspaceName ?? this.knownUsage(home)?.workspaceName;
