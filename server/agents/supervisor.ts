@@ -498,6 +498,7 @@ export class AgentSupervisor {
   private waitingCodexRuns = new Set<number>();
   /** Running Antigravity sessions still on the previous login, restarted once idle (resumes in place). */
   private antigravityAwaitingLogin = new Set<number>();
+  private antigravityReloginAt = new Map<number, number>();
   private tailCache = new Map<string, { version: string; tail: string | null }>();
   /** What idle sessions' last replies ask you (PM-298), read in the background. */
   private questions = new QuestionCache((id) => {
@@ -2268,6 +2269,13 @@ export class AgentSupervisor {
       const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
       if (!resume?.includes('--conversation')) {
         // Stop asking about this login change; the session keeps its old login.
+      // A restart that did not take must not repeat every tick: wait a minute between tries.
+      const lastTry = this.antigravityReloginAt.get(id) ?? 0;
+      if (Date.now() - lastTry < 60_000) {
+        this.antigravityAwaitingLogin.add(id);
+        continue;
+      }
+      this.antigravityReloginAt.set(id, Date.now());
         this.recordAntigravityLogin(id);
         this.outputFor(`session:${id}`, row.log_path).append(
           '\r\n[supervisor] the Antigravity account changed, but this session was left as it is: its saved conversation could not be found, so a restart would lose it\r\n',
@@ -3381,6 +3389,9 @@ export class AgentSupervisor {
           at: Date.now(),
           resumed: baseArgv !== launch,
           byUser,
+          // The hosted path returns here, so it must record the login too, or the relogin tick
+          // sees a stale login after every start and restarts the session again and again.
+          if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
           outputOffset: log.totalBytes,
           refreshFingerprint:
             codexProfile && codexProfile.id !== 'default'
