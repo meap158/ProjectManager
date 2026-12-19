@@ -6,9 +6,25 @@ export function codexPasteSettleMs(paste: string): number {
   return Math.max(CODEX_PASTE_SETTLE_MS, Math.min(10_000, Buffer.byteLength(paste)));
 }
 
+/**
+ * Lets Enter follow a paste sooner than the full hold once the terminal has shown the paste and
+ * gone quiet. `ready(sentAt)` says so; the full hold still ends the wait when it never does.
+ */
+export interface PasteConfirmation {
+  ready(sentAt: number): boolean;
+}
+
+/** Shortest wait before Enter when the terminal confirms the paste: grows with its size. */
+export function pasteConfirmFloorMs(paste: string): number {
+  return 400 + Math.floor(Buffer.byteLength(paste) / 5);
+}
+
+const CONFIRM_POLL_MS = 50;
+
 export function terminalInput(
   write: (data: string) => void,
   settleMs: number | ((paste: string) => number) = 500,
+  confirmation?: PasteConfirmation,
 ) {
   const pending: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -20,15 +36,26 @@ export function terminalInput(
       const end = data.indexOf('\x1b[201~');
       const split = end + '\x1b[201~'.length;
       if (end >= 0) {
-        write(data.slice(0, split));
+        const paste = data.slice(0, split);
+        write(paste);
         if (data.length > split) pending.unshift(data.slice(split));
-        timer = setTimeout(
-          () => {
-            timer = undefined;
-            flush();
-          },
-          typeof settleMs === 'number' ? settleMs : settleMs(data.slice(0, split)),
-        );
+        const hold = typeof settleMs === 'number' ? settleMs : settleMs(paste);
+        const sentAt = Date.now();
+        const release = () => {
+          timer = undefined;
+          flush();
+        };
+        if (!confirmation) {
+          timer = setTimeout(release, hold);
+        } else {
+          const floor = Math.min(hold, pasteConfirmFloorMs(paste));
+          const poll = () => {
+            const waited = Date.now() - sentAt;
+            if (waited >= hold || (waited >= floor && confirmation.ready(sentAt))) release();
+            else timer = setTimeout(poll, Math.min(CONFIRM_POLL_MS, hold - waited));
+          };
+          timer = setTimeout(poll, Math.min(floor, hold));
+        }
       } else {
         write(data);
       }

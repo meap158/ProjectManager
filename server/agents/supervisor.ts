@@ -256,6 +256,12 @@ class HostedProc implements AgentProc {
   private exitListeners: ((code: number | null, signal: string | null) => void)[] = [];
   private exited = false;
   private readonly pacedInput?: ReturnType<typeof terminalInput>;
+  private lastOutputAt = 0;
+
+  /** The host sent output for this session (feeds the early-Enter check). */
+  noteOutput(): void {
+    this.lastOutputAt = Date.now();
+  }
 
   constructor(
     private client: HostClient,
@@ -265,7 +271,11 @@ class HostedProc implements AgentProc {
   ) {
     // Pace Codex on this side of the socket too. A persistent host can outlive a server update.
     if (providerId === 'codex')
-      this.pacedInput = terminalInput((data) => this.writeToHost(data), codexPasteSettleMs);
+      this.pacedInput = terminalInput((data) => this.writeToHost(data), codexPasteSettleMs, {
+        // Enter may follow early once the terminal showed the paste and went quiet.
+        ready: (sentAt) =>
+          this.lastOutputAt > sentAt && Date.now() - this.lastOutputAt >= PASTE_QUIET_MS,
+      });
   }
 
   private writeToHost(data: string): void {
@@ -382,6 +392,9 @@ const SCREEN_TAIL_BYTES = 256 * 1024;
 /** Lines kept above the screen: a prompt taller than a phone-sized terminal starts up there. */
 const SCREEN_SCROLLBACK = 200;
 /** What auto-continue and "Try again" send a Codex session after its usage limit (PM-58). */
+/** How long a Codex terminal must stay quiet after a paste before Enter may go early. */
+const PASTE_QUIET_MS = 250;
+
 const CONTINUE_PROMPT = '\x1b[200~Continue the interrupted task from where you stopped.\x1b[201~\r';
 /** How far back a log is searched for its last recorded size. */
 // Searched in the background (PM-332): the synchronous 64 MB search of every session's log after
@@ -1162,7 +1175,11 @@ export class AgentSupervisor {
       this.host = client;
       // Every session the host starts inherits the budget; this also covers ones it already runs.
       void this.limitCpu([client.hostPid]);
-      client.on('data', (key, offset, data) => this.hosted.get(key)?.log.ingest(offset, data));
+      client.on('data', (key, offset, data) => {
+        const hosted = this.hosted.get(key);
+        hosted?.proc.noteOutput();
+        hosted?.log.ingest(offset, data);
+      });
       client.on('exit', (key, code, signal) =>
         this.hosted.get(key)?.proc.deliverExit(code, signal),
       );
