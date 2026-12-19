@@ -1779,12 +1779,12 @@ export class AgentSupervisor {
         // Missing logs still return the normal output response.
       }
     }
+    if (after > 0 && row.terminal === 'pty' && bracketedPasteOn(row.log_path))
+      output.bracketedPaste = true;
     return output;
   }
 
   async stopSession(id: number): Promise<AgentSession | null> {
-    if (after > 0 && row.terminal === 'pty' && bracketedPasteOn(row.log_path))
-      output.bracketedPaste = true;
     const row = this.getSessionRow(id);
     if (!row) return null;
     this.cancelContinuation(id, 'Cancelled by Stop or Restart');
