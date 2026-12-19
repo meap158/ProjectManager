@@ -405,6 +405,47 @@ describe('CodexAccounts (PM-164)', () => {
     expect(readFileSync(copy, 'utf8')).toBe('{"n":9}\n{"n":2}\n{"n":3}\n');
   });
 
+  it('keeps its resume point when a live rollout ends in half a line', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const target = accounts.profile(
+      accounts.importAccount('Live', JSON.stringify({ access_token: 'test-token' })).accounts[0]!
+        .id,
+    );
+    const id = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b17';
+    const file = path.join(defaultCodexHome, 'sessions', '2026', `rollout-2026-${id}.jsonl`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '{"n":1}\n{"n":');
+    expect(accounts.carryConversation(defaultCodexHome, target.home, id)).toBe(true);
+    const copy = accounts.findRollout(target.home, id)!;
+    expect(readFileSync(copy, 'utf8')).toBe('{"n":1}\n{"n":');
+    // The prefix is not read again: a changed byte in it survives the next sync.
+    writeFileSync(copy, '{"n":9}\n{"n":');
+    appendFileSync(file, '2}\n');
+    expect(accounts.carryConversation(defaultCodexHome, target.home, id)).toBe(true);
+    expect(readFileSync(copy, 'utf8')).toBe('{"n":9}\n{"n":2}\n');
+  });
+
+  it('copies and brings up to date in the background with the same result', async () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const target = accounts.profile(
+      accounts.importAccount('Later', JSON.stringify({ access_token: 'test-token' })).accounts[0]!
+        .id,
+    );
+    const id = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b18';
+    const file = path.join(defaultCodexHome, 'sessions', '2026', `rollout-2026-${id}.jsonl`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    const sealed = '{"type":"response_item","payload":{"type":"reasoning"}}\n';
+    writeFileSync(file, '{"n":1}\n' + sealed + '{"n":');
+    await expect(accounts.carryConversationAsync(defaultCodexHome, target.home, id)).resolves.toBe(
+      true,
+    );
+    const copy = accounts.findRollout(target.home, id)!;
+    expect(readFileSync(copy, 'utf8')).toBe('{"n":1}\n{"n":');
+    appendFileSync(file, '2}\n' + sealed);
+    await accounts.carryConversationAsync(defaultCodexHome, target.home, id);
+    expect(readFileSync(copy, 'utf8')).toBe('{"n":1}\n{"n":2}\n');
+  });
+
   it('switching to Default never copies a profile smaller copy over the original', () => {
     const accounts = new CodexAccounts(tmpDir, db);
     const profile = accounts.profile(
@@ -782,10 +823,13 @@ describe('CodexAccounts (PM-164)', () => {
         id,
       );
       const pending = supervisor.switchSessionCodexAccount(id, accountId, { continuePrompt: true });
-      expect(supervisor.getSession(id)).toMatchObject({
-        status: 'killed',
-        restartProgress: 'stopping',
-      });
+      // The conversation copy runs in the background first, so the stop comes a moment later.
+      await vi.waitFor(() =>
+        expect(supervisor.getSession(id)).toMatchObject({
+          status: 'killed',
+          restartProgress: 'stopping',
+        }),
+      );
       release();
       expect(await pending).toMatchObject({ status: 'running', restartProgress: 'restoring' });
       expect(
@@ -1144,7 +1188,7 @@ describe('CodexAccounts (PM-164)', () => {
 
       await supervisor.switchSessionCodexAccount(ids[0]!, accountA);
       // The first waiting session starts at once; the third waits behind it.
-      expect(login(ids[1]!)).toBe(accountA);
+      await vi.waitFor(() => expect(login(ids[1]!)).toBe(accountA));
       expect(login(ids[2]!)).toBe('default');
 
       // Choosing another login before the third has had its turn replaces its move.

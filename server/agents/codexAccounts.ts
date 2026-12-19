@@ -6,6 +6,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  truncateSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -19,6 +20,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1021,7 +1023,13 @@ export class CodexAccounts {
           known.offset < origin.size;
         if (!sourceGrew && target.mtimeMs >= origin.mtimeMs) return true;
       }
+      const began = Date.now();
       this.filteredCopy(source, dest);
+      const took = Date.now() - began;
+      if (took > 2000)
+        console.warn(
+          `[codex-accounts] copying a conversation took ${took} ms (${Math.round(origin.size / 1048576)} MB), and the server waited on it`,
+        );
       // A copy is dated like its original, so it never looks newer than the thing it came from.
       utimesSync(dest, origin.atime, origin.mtime);
       return true;
@@ -1066,11 +1074,15 @@ export class CodexAccounts {
     const temporary = append ? null : `${dest}.${randomUUID()}.tmp`;
     let output: number | undefined;
     try {
+      // Take back the half line the last sync copied: it is read again, whole, from its start.
+      if (append && known.partial) truncateSync(dest, destSize - known.partial);
       output = openSync(temporary ?? dest, append ? 'a' : 'wx', 0o600);
       const buffer = Buffer.alloc(1024 * 1024);
       let pending = Buffer.alloc(0);
       let position = append ? known.offset : 0;
-      let written = append ? destSize : 0;
+      let written = append ? destSize - (known.partial ?? 0) : 0;
+      // Bytes of a half-written last line the copy holds past the resume point.
+      let partial = 0;
       const writeLine = (line: Buffer) => {
         // JSON record type is near the beginning, even for huge tool outputs.
         const prefix = line.subarray(0, 2048).toString('utf8');
@@ -1094,14 +1106,23 @@ export class CodexAccounts {
         }
         pending = Buffer.from(chunk.subarray(start));
       }
-      if (pending.length) writeLine(pending);
+      if (pending.length) {
+        const before = written;
+        writeLine(pending);
+        partial = written - before;
+      }
       closeSync(output);
       output = undefined;
       if (temporary) renameSync(temporary, dest);
-      // A last line without its newline may still be growing: no resume point then, so the next
-      // sync copies afresh rather than appending after half a line.
-      if (pending.length) delete state[key];
-      else state[key] = { source: normalPath(source), offset: position, destSize: written };
+      // The resume point stops before a half-written line, so a live rollout is still brought up
+      // to date by appending. Dropping it made the next switch copy gigabytes again, with the
+      // whole server frozen for up to half a minute.
+      state[key] = {
+        source: normalPath(source),
+        offset: position - pending.length,
+        destSize: written,
+        ...(partial ? { partial } : {}),
+      };
     } finally {
       closeSync(input);
       if (output !== undefined) closeSync(output);
@@ -1111,7 +1132,7 @@ export class CodexAccounts {
 
   private copyStateCache: Record<
     string,
-    { source: string; offset: number; destSize: number }
+    { source: string; offset: number; destSize: number; partial?: number }
   > | null = null;
 
   private copyState() {
@@ -1136,6 +1157,144 @@ export class CodexAccounts {
       );
     } catch {
       // Losing it only means the next sync copies afresh.
+    }
+  }
+
+  /**
+   * `carryConversation` for a caller that can wait: the copy of a multi-GB rollout reads and
+   * writes in the background, so the server keeps answering meanwhile. Copies to one destination
+   * run one at a time.
+   */
+  async carryConversationAsync(fromHome: string, toHome: string, id: string): Promise<boolean> {
+    if (normalPath(fromHome) === normalPath(toHome)) return this.findRollout(fromHome, id) !== null;
+    const source = this.findRollout(fromHome, id);
+    if (!source) return false;
+    const key = normalPath(path.join(toHome, path.relative(fromHome, source)));
+    const before = this.copying.get(key) ?? Promise.resolve();
+    const run = before
+      .catch(() => undefined)
+      .then(() => this.carryRolloutAsync(source, fromHome, toHome));
+    const tail = run.catch(() => undefined);
+    this.copying.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.copying.get(key) === tail) this.copying.delete(key);
+      this.saveCopyState();
+    }
+  }
+  private copying = new Map<string, Promise<unknown>>();
+
+  private async carryRolloutAsync(
+    source: string,
+    fromHome: string,
+    toHome: string,
+  ): Promise<boolean> {
+    try {
+      if (toHome !== this.defaultHome()) this.syncConfigToml(toHome);
+      const dest = path.join(toHome, path.relative(fromHome, source));
+      mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+      const origin = statSync(source);
+      if (existsSync(dest)) {
+        const target = statSync(dest);
+        const known = this.copyState()[normalPath(dest)];
+        const sourceGrew =
+          known?.source === normalPath(source) &&
+          known.destSize === target.size &&
+          known.offset < origin.size;
+        if (!sourceGrew && target.mtimeMs >= origin.mtimeMs) return true;
+      }
+      await this.filteredCopyAsync(source, dest);
+      utimesSync(dest, origin.atime, origin.mtime);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOSPC')
+        throw new CodexAccountError(
+          409,
+          "The disk is full, so the Codex conversation could not be copied to the other login. Free space on the drive that holds ProjectManager's data folder, then restart the session.",
+        );
+      return false;
+    }
+  }
+
+  /** `filteredCopy` with the same rules and resume point, but reading and writing in the background. */
+  private async filteredCopyAsync(source: string, dest: string): Promise<void> {
+    const state = this.copyState();
+    const key = normalPath(dest);
+    const known = state[key];
+    const sourceSize = statSync(source).size;
+    let destSize = -1;
+    try {
+      destSize = statSync(dest).size;
+    } catch {
+      // Not copied yet.
+    }
+    const append =
+      known !== undefined &&
+      known.source === normalPath(source) &&
+      known.destSize === destSize &&
+      known.offset <= sourceSize;
+    if (append && known.offset === sourceSize) return;
+    const began = Date.now();
+    const input = await open(source, 'r');
+    const temporary = append ? null : `${dest}.${randomUUID()}.tmp`;
+    let output: FileHandle | undefined;
+    try {
+      if (append && known.partial) truncateSync(dest, destSize - known.partial);
+      output = await open(temporary ?? dest, append ? 'a' : 'wx', 0o600);
+      const buffer = Buffer.alloc(1024 * 1024);
+      let pending = Buffer.alloc(0);
+      let position = append ? known.offset : 0;
+      let written = append ? destSize - (known.partial ?? 0) : 0;
+      let partial = 0;
+      const writeLine = async (line: Buffer) => {
+        const prefix = line.subarray(0, 2048).toString('utf8');
+        if (/"type"\s*:\s*"response_item"/.test(prefix) && /"type"\s*:\s*"reasoning"/.test(prefix))
+          return;
+        let offset = 0;
+        while (offset < line.length) {
+          const { bytesWritten } = await output!.write(line, offset, line.length - offset);
+          offset += bytesWritten;
+        }
+        written += line.length;
+      };
+      for (;;) {
+        const { bytesRead } = await input.read(buffer, 0, buffer.length, position);
+        if (bytesRead <= 0) break;
+        position += bytesRead;
+        const chunk = pending.length
+          ? Buffer.concat([pending, buffer.subarray(0, bytesRead)])
+          : buffer.subarray(0, bytesRead);
+        let start = 0;
+        for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+          await writeLine(chunk.subarray(start, end + 1));
+          start = end + 1;
+        }
+        pending = Buffer.from(chunk.subarray(start));
+      }
+      if (pending.length) {
+        const before = written;
+        await writeLine(pending);
+        partial = written - before;
+      }
+      await output.close();
+      output = undefined;
+      if (temporary) renameSync(temporary, dest);
+      state[key] = {
+        source: normalPath(source),
+        offset: position - pending.length,
+        destSize: written,
+        ...(partial ? { partial } : {}),
+      };
+      const took = Date.now() - began;
+      if (took > 2000)
+        console.warn(
+          `[codex-accounts] copied a conversation in the background: ${took} ms, ${Math.round(sourceSize / 1048576)} MB`,
+        );
+    } finally {
+      await input.close();
+      if (output) await output.close();
+      if (temporary) rmSync(temporary, { force: true });
     }
   }
 

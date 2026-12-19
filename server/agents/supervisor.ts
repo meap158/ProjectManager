@@ -961,7 +961,9 @@ export class AgentSupervisor {
     // changes (as after a manual `codex login`); copied over first when the folder changes.
     // Missing targets cancel the switch rather than silently replacing the conversation.
     const carriedId =
-      switchedAccount || willRestart ? this.carryCodexConversation(row, fromHome, runHome) : null;
+      switchedAccount || willRestart
+        ? await this.carryCodexConversationAsync(row, fromHome, runHome)
+        : null;
     if ((switchedAccount || willRestart) && !carriedId) {
       this.switchingCodexSession.delete(id);
       // Say so in the session's own log, once per target login, so it is visible where the owner looks.
@@ -1031,7 +1033,38 @@ export class AgentSupervisor {
    * null when there is none to carry (never started, or its rollout is gone).
    */
   private carryCodexConversation(row: SessionRow, fromHome: string, toHome: string): string | null {
-    if (!this.codexAccounts) return null;
+    const id = this.codexConversationId(row, fromHome);
+    if (!id || !this.codexAccounts) return null;
+    try {
+      if (!this.codexAccounts.carryConversation(fromHome, toHome, id)) return null;
+    } catch (error) {
+      // Keep the reason (a full disk) instead of reporting a missing conversation.
+      if (error instanceof CodexAccountError) throw new AgentError(error.status, error.message);
+      throw error;
+    }
+    this.codexAccounts.carryFolderTrust(fromHome, toHome, row.cwd);
+    return id;
+  }
+
+  /** Same, but the copy of a large conversation runs in the background, so the server keeps answering. */
+  private async carryCodexConversationAsync(
+    row: SessionRow,
+    fromHome: string,
+    toHome: string,
+  ): Promise<string | null> {
+    const id = this.codexConversationId(row, fromHome);
+    if (!id || !this.codexAccounts) return null;
+    try {
+      if (!(await this.codexAccounts.carryConversationAsync(fromHome, toHome, id))) return null;
+    } catch (error) {
+      if (error instanceof CodexAccountError) throw new AgentError(error.status, error.message);
+      throw error;
+    }
+    this.codexAccounts.carryFolderTrust(fromHome, toHome, row.cwd);
+    return id;
+  }
+
+  private codexConversationId(row: SessionRow, fromHome: string): string | null {
     const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
     const command = (JSON.parse(row.command_json) as { command: string[] }).command;
     const id =
@@ -1044,16 +1077,7 @@ export class AgentSupervisor {
         os.homedir(),
         fromHome,
       );
-    if (!id) return null;
-    try {
-      if (!this.codexAccounts.carryConversation(fromHome, toHome, id)) return null;
-    } catch (error) {
-      // Keep the reason (a full disk) instead of reporting a missing conversation.
-      if (error instanceof CodexAccountError) throw new AgentError(error.status, error.message);
-      throw error;
-    }
-    this.codexAccounts.carryFolderTrust(fromHome, toHome, row.cwd);
-    return id;
+    return id ?? null;
   }
 
   /** Resolve before stopping the original process. Missing/ambiguous targets fail closed. */
@@ -3156,7 +3180,7 @@ export class AgentSupervisor {
       if (isRelaunch && codexProfile && this.codexAccounts && command[0] === 'codex') {
         const fromHome = parsedCmd.env?.CODEX_HOME ?? this.codexAccounts.runHome();
         if (path.resolve(fromHome) !== path.resolve(codexProfile.home)) {
-          const id = this.carryCodexConversation(row, fromHome, codexProfile.home);
+          const id = await this.carryCodexConversationAsync(row, fromHome, codexProfile.home);
           if (!id) throw new AgentError(409, 'Cannot move the exact saved Codex conversation.');
           resume = this.saveResume(row.id, [command[0], 'resume', id]);
         }
@@ -3382,6 +3406,9 @@ export class AgentSupervisor {
           // Shutting down meanwhile: leave it running in the host; the next boot re-attaches.
           if (this.closed) return;
           recordCodexHome();
+          // The hosted path returns here, so it must record the login too, or the relogin tick
+          // sees a stale login after every start and restarts the session again and again.
+          if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
           this.db
             .prepare('UPDATE agent_sessions SET started_at = ? WHERE id = ?')
             .run(now(), row.id);
@@ -3392,9 +3419,6 @@ export class AgentSupervisor {
           at: Date.now(),
           resumed: baseArgv !== launch,
           byUser,
-          // The hosted path returns here, so it must record the login too, or the relogin tick
-          // sees a stale login after every start and restarts the session again and again.
-          if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
           outputOffset: log.totalBytes,
           refreshFingerprint:
             codexProfile && codexProfile.id !== 'default'
