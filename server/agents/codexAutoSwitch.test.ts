@@ -463,11 +463,11 @@ it('relaunches running Antigravity sessions on a new login once idle, same conve
   h.supervisor.queueAntigravityRelogin();
   expect(restart).not.toHaveBeenCalled();
   ready.mockReturnValue(true);
-  (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  (h.supervisor as unknown as { tickRelogin(): void }).tickRelogin();
   expect(restart).toHaveBeenCalledOnce();
   expect(restart).toHaveBeenCalledWith(resumable);
   expect(restart).not.toHaveBeenCalledWith(fresh);
-  (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  (h.supervisor as unknown as { tickRelogin(): void }).tickRelogin();
   expect(restart).toHaveBeenCalledOnce();
 });
 it('finds Antigravity sessions on an older login after a server restart', async () => {
@@ -487,8 +487,7 @@ it('finds Antigravity sessions on an older login after a server restart', async 
   const restart = vi
     .spyOn(h.supervisor, 'restartSession')
     .mockResolvedValue({ status: 'running' } as AgentSession);
-  const tick = () =>
-    (h.supervisor as unknown as { tickAntigravityRelogin(): void }).tickAntigravityRelogin();
+  const tick = () => (h.supervisor as unknown as { tickRelogin(): void }).tickRelogin();
   tick();
   expect(restart).not.toHaveBeenCalled();
   login.mockReturnValue('b@example.com');
@@ -514,4 +513,43 @@ it('still moves the login when the trigger session cannot carry its conversation
     expect.objectContaining({ automatic: true, activeOnly: true }),
   );
   expect(h.supervisor.codexAccountsState().rotation?.error).toBeNull();
+});
+it('relaunches Claude and Grok sessions after a manual account switch, and only once', async () => {
+  const h = await setup();
+  const make = (provider: string, resume: string | null) => {
+    const id = h.add();
+    h.db
+      .prepare('UPDATE agent_sessions SET provider_id=?, resume_json=? WHERE id=?')
+      .run(provider, resume, id);
+    return id;
+  };
+  const claude = make('claude', '["claude","--resume","c1"]');
+  const grok = make('grok', null);
+  const inside = h.inside as unknown as {
+    currentLogin(provider: string): string | null;
+    readyForCommand(): boolean;
+    recordSessionLogin(id: number, provider: string): void;
+  };
+  const logins: Record<string, string> = { claude: 'work', grok: 'g1', antigravity: 'x' };
+  vi.spyOn(inside, 'currentLogin').mockImplementation((p) => logins[p] ?? null);
+  vi.spyOn(inside, 'readyForCommand').mockReturnValue(true);
+  const restart = vi
+    .spyOn(h.supervisor, 'restartSession')
+    .mockResolvedValue({ status: 'running' } as AgentSession);
+  const tick = () => (h.supervisor as unknown as { tickRelogin(): void }).tickRelogin();
+  tick(); // First sight: sessions are taken to be on the current login.
+  expect(restart).not.toHaveBeenCalled();
+  logins.claude = 'personal';
+  logins.grok = 'g2';
+  tick();
+  // Claude resumes its conversation. The Grok session has none saved, so it is left alone.
+  expect(restart).toHaveBeenCalledTimes(1);
+  expect(restart).toHaveBeenCalledWith(claude);
+  expect(restart).not.toHaveBeenCalledWith(grok);
+  // The relaunch records the login it started on, hosted or not, so the tick sees a match.
+  inside.recordSessionLogin(claude, 'claude');
+  (h.supervisor as unknown as { reloginAt: Map<number, number> }).reloginAt.clear();
+  tick();
+  tick();
+  expect(restart).toHaveBeenCalledTimes(1);
 });

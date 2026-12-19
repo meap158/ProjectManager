@@ -395,6 +395,15 @@ const SCREEN_SCROLLBACK = 200;
 /** How long a Codex terminal must stay quiet after a paste before Enter may go early. */
 const PASTE_QUIET_MS = 250;
 
+/** Providers whose running CLI keeps its login until it is relaunched. */
+const RELOGIN_PROVIDERS = ['antigravity', 'claude', 'grok'] as const;
+type ReloginProvider = (typeof RELOGIN_PROVIDERS)[number];
+const RELOGIN_LABELS: Record<ReloginProvider, string> = {
+  antigravity: 'Antigravity',
+  claude: 'Claude',
+  grok: 'Grok',
+};
+
 const CONTINUE_PROMPT = '\x1b[200~Continue the interrupted task from where you stopped.\x1b[201~\r';
 /** How far back a log is searched for its last recorded size. */
 // Searched in the background (PM-332): the synchronous 64 MB search of every session's log after
@@ -511,8 +520,8 @@ export class AgentSupervisor {
   private codexSwitchRefused = new Map<number, string>();
   private waitingCodexRuns = new Set<number>();
   /** Running Antigravity sessions still on the previous login, restarted once idle (resumes in place). */
-  private antigravityAwaitingLogin = new Set<number>();
-  private antigravityReloginAt = new Map<number, number>();
+  private reloginAwaiting = new Set<number>();
+  private reloginAt = new Map<number, number>();
   private tailCache = new Map<string, { version: string; tail: string | null }>();
   /** What idle sessions' last replies ask you (PM-298), read in the background. */
   private questions = new QuestionCache((id) => {
@@ -612,9 +621,9 @@ export class AgentSupervisor {
           console.error('[agents] auto-continue:', e);
         }
         try {
-          this.tickAntigravityRelogin();
+          this.tickRelogin();
         } catch (e) {
-          console.error('[agents] antigravity relogin:', e);
+          console.error('[agents] relogin:', e);
         }
         try {
           this.tickClaudeRotation();
@@ -2244,18 +2253,24 @@ export class AgentSupervisor {
   }
 
   /**
-   * An Antigravity CLI keeps the login it started with in memory, so a switched account reaches a
-   * running session only on its next launch. Marks every running one to relaunch on the new login;
-   * the tick does it once the session is idle, and it resumes the same conversation.
+   * Antigravity, Claude and Grok CLIs keep the login they started with, so a switched account
+   * reaches a running session only on its next launch. Marks every running session of that
+   * provider to relaunch on the new login; the tick does it once the session is idle, and it
+   * resumes the same conversation. Detection also runs by itself every tick (`findStaleLogins`),
+   * so a switch made by hand, by rotation or outside the app is caught without a call here.
    */
   queueAntigravityRelogin(): void {
+    this.queueRelogin('antigravity');
+  }
+
+  private queueRelogin(providerId: ReloginProvider): void {
     const rows = this.db
       .prepare(
-        "SELECT id FROM agent_sessions WHERE provider_id = 'antigravity' AND status = 'running' AND desired_state = 'running'",
+        `SELECT id FROM agent_sessions WHERE provider_id = ? AND status = 'running' AND desired_state = 'running'`,
       )
-      .all() as { id: number }[];
-    for (const row of rows) this.antigravityAwaitingLogin.add(row.id);
-    this.tickAntigravityRelogin();
+      .all(providerId) as { id: number }[];
+    for (const row of rows) this.reloginAwaiting.add(row.id);
+    this.tickRelogin();
   }
 
   /** The email the CLI's saved login names right now, or null when unreadable. */
@@ -2272,65 +2287,98 @@ export class AgentSupervisor {
     }
   }
 
-  /** Remember which login a session's CLI started on, so a later switch finds it after a server restart. */
-  private recordAntigravityLogin(id: number): void {
-    const login = this.currentAntigravityLogin();
-    if (login) setSetting(this.db, `antigravity-login:${id}`, login);
+  private loginReads = new Map<string, { at: number; value: string | null }>();
+
+  /** The login a provider's new sessions would start on, or null when it cannot be read. */
+  private currentLogin(providerId: ReloginProvider): string | null {
+    if (providerId === 'antigravity') return this.currentAntigravityLogin();
+    const cached = this.loginReads.get(providerId);
+    if (cached && Date.now() - cached.at < 15_000) return cached.value;
+    let value: string | null = null;
+    try {
+      if (providerId === 'claude' && this.claudeAccounts)
+        value = currentClaudeId(this.claudeAccounts.state());
+      else if (providerId === 'grok' && this.grokAccounts)
+        value = this.grokAccounts.state().defaultAccount?.id ?? null;
+    } catch {
+      value = null;
+    }
+    this.loginReads.set(providerId, { at: Date.now(), value });
+    return value;
   }
 
-  /** Queue every running session whose recorded login is no longer the CLI's current one. */
-  private findStaleAntigravityLogins(): void {
-    const current = this.currentAntigravityLogin();
-    if (!current) return;
-    const rows = this.db
-      .prepare(
-        "SELECT id FROM agent_sessions WHERE provider_id = 'antigravity' AND status = 'running' AND desired_state = 'running'",
-      )
-      .all() as { id: number }[];
-    for (const { id } of rows) {
-      const key = `antigravity-login:${id}`;
-      const recorded = getSetting<string>(this.db, key);
-      // A session from before this was recorded: assume it is on the current login.
-      if (!recorded) setSetting(this.db, key, current);
-      else if (recorded !== current) this.antigravityAwaitingLogin.add(id);
+  /** Remember which login a session's CLI started on, so a later switch finds it after a server restart. */
+  private recordSessionLogin(id: number, providerId: string): void {
+    if (!RELOGIN_PROVIDERS.includes(providerId as ReloginProvider)) return;
+    // A fresh read: a switch just made must not be recorded as the login before it.
+    this.loginReads.delete(providerId);
+    const login = this.currentLogin(providerId as ReloginProvider);
+    if (login) setSetting(this.db, `${providerId}-login:${id}`, login);
+  }
+
+  /** Queue every running session whose recorded login is no longer the provider's current one. */
+  private findStaleLogins(): void {
+    for (const providerId of RELOGIN_PROVIDERS) {
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM agent_sessions WHERE provider_id = ? AND status = 'running' AND desired_state = 'running'`,
+        )
+        .all(providerId) as { id: number }[];
+      if (!rows.length) continue;
+      const current = this.currentLogin(providerId);
+      if (!current) continue;
+      for (const { id } of rows) {
+        const key = `${providerId}-login:${id}`;
+        const recorded = getSetting<string>(this.db, key);
+        // A session from before this was recorded: assume it is on the current login.
+        if (!recorded) setSetting(this.db, key, current);
+        else if (recorded !== current) this.reloginAwaiting.add(id);
+      }
     }
   }
 
-  private tickAntigravityRelogin(): void {
-    this.findStaleAntigravityLogins();
-    for (const id of [...this.antigravityAwaitingLogin]) {
+  private tickRelogin(): void {
+    this.findStaleLogins();
+    for (const id of [...this.reloginAwaiting]) {
       const row = this.getSessionRow(id);
-      if (!row || row.provider_id !== 'antigravity' || row.status !== 'running') {
-        this.antigravityAwaitingLogin.delete(id);
+      if (
+        !row ||
+        !RELOGIN_PROVIDERS.includes(row.provider_id as ReloginProvider) ||
+        row.status !== 'running'
+      ) {
+        this.reloginAwaiting.delete(id);
         continue;
       }
       if (this.starting.has(`session:${id}`) || this.restarting.has(id)) continue;
       if (!this.live.has(`session:${id}`) || this.queuedInputBytes(id)) continue;
       // Wait for the prompt, never cut a turn or the owner's unsent text.
       if (!this.readyForCommand(row, Date.now())) continue;
-      this.antigravityAwaitingLogin.delete(id);
-      // Without a saved conversation a restart would start a fresh one: leave the session as it is.
-      const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
-      if (!resume?.includes('--conversation')) {
-        // Stop asking about this login change; the session keeps its old login.
+      this.reloginAwaiting.delete(id);
       // A restart that did not take must not repeat every tick: wait a minute between tries.
-      const lastTry = this.antigravityReloginAt.get(id) ?? 0;
+      const lastTry = this.reloginAt.get(id) ?? 0;
       if (Date.now() - lastTry < 60_000) {
-        this.antigravityAwaitingLogin.add(id);
+        this.reloginAwaiting.add(id);
         continue;
       }
-      this.antigravityReloginAt.set(id, Date.now());
-        this.recordAntigravityLogin(id);
+      this.reloginAt.set(id, Date.now());
+      const label = RELOGIN_LABELS[row.provider_id as ReloginProvider];
+      // Without a saved conversation a restart would start a fresh one: leave the session as it is.
+      const resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
+      const saved =
+        row.provider_id === 'antigravity' ? !!resume?.includes('--conversation') : !!resume?.[1];
+      if (!saved) {
+        // Stop asking about this login change; the session keeps its old login.
+        this.recordSessionLogin(id, row.provider_id);
         this.outputFor(`session:${id}`, row.log_path).append(
-          '\r\n[supervisor] the Antigravity account changed, but this session was left as it is: its saved conversation could not be found, so a restart would lose it\r\n',
+          `\r\n[supervisor] the ${label} account changed, but this session was left as it is: its saved conversation could not be found, so a restart would lose it\r\n`,
         );
         continue;
       }
       this.outputFor(`session:${id}`, row.log_path).append(
-        '\r\n[supervisor] the Antigravity account changed: restarting this session on the new login, same conversation\r\n',
+        `\r\n[supervisor] the ${label} account changed: restarting this session on the new login, same conversation\r\n`,
       );
       void this.restartSession(id).catch((e: Error) =>
-        console.error('[agents] antigravity relogin restart:', e.message),
+        console.error(`[agents] ${row.provider_id} relogin restart:`, e.message),
       );
     }
   }
@@ -3425,7 +3473,7 @@ export class AgentSupervisor {
           recordCodexHome();
           // The hosted path returns here, so it must record the login too, or the relogin tick
           // sees a stale login after every start and restarts the session again and again.
-          if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
+          this.recordSessionLogin(row.id, row.provider_id);
           this.db
             .prepare('UPDATE agent_sessions SET started_at = ? WHERE id = ?')
             .run(now(), row.id);
@@ -3461,7 +3509,7 @@ export class AgentSupervisor {
       }
       if (!isRelaunch) log.append(`$ ${argv.join(' ')}\r\n(cd ${row.cwd})\r\n`);
       recordCodexHome();
-      if (row.provider_id === 'antigravity') this.recordAntigravityLogin(row.id);
+      this.recordSessionLogin(row.id, row.provider_id);
 
       const live: LiveProc = { proc, log, stoppedByUser: false, kind: 'session', id: row.id };
       this.live.set(key, live);
