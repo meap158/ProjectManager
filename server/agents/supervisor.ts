@@ -982,6 +982,7 @@ export class AgentSupervisor {
     // The conversation stays with the session: same folder, resumed by id after the login
     // changes (as after a manual `codex login`); copied over first when the folder changes.
     // Missing targets cancel the switch rather than silently replacing the conversation.
+    // The copy of a large conversation runs in the background, one at a time per destination.
     const carriedId =
       switchedAccount || willRestart
         ? await this.carryCodexConversationAsync(row, fromHome, runHome)
@@ -1440,6 +1441,8 @@ export class AgentSupervisor {
     projectId: number,
     input: {
       providerId?: string;
+      model?: string;
+      reasoningEffort?: string;
       command?: string[];
       name?: string;
       cwd?: string;
@@ -1509,6 +1512,8 @@ export class AgentSupervisor {
         name: chosenName,
         images: card ? this.imagePaths(card.id) : [],
         prompt: prompt.trim() ? prompt : undefined,
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
       });
     if (command.length === 0) throw new AgentError(400, 'No command to run');
     const resume = explicit ? null : buildResumeArgv(provider, conversationId);
@@ -2712,6 +2717,8 @@ export class AgentSupervisor {
     cardId: number,
     input: {
       providerId?: string;
+      model?: string;
+      reasoningEffort?: string;
       command?: string[];
       prompt?: string;
       timeoutMin?: number;
@@ -2765,6 +2772,7 @@ export class AgentSupervisor {
               input.autonomy ?? 'edit',
               this.imagePaths(card.id),
               permissionMode,
+              { model: input.model, reasoningEffort: input.reasoningEffort },
             )
           : []);
 
@@ -2820,7 +2828,10 @@ export class AgentSupervisor {
     }
     const command = input.command
       ? validateCommand(input.command)
-      : buildDispatchArgv(provider, prompt, autonomy, this.imagePaths(card.id), permissionMode);
+      : buildDispatchArgv(provider, prompt, autonomy, this.imagePaths(card.id), permissionMode, {
+          model: input.model,
+          reasoningEffort: input.reasoningEffort,
+        });
     if (command.length === 0) throw new AgentError(400, 'Command is empty');
     const timeoutMs =
       input.timeoutMin === undefined ? RUN_DEFAULT_TIMEOUT_MS : input.timeoutMin * 60_000;
@@ -3240,16 +3251,6 @@ export class AgentSupervisor {
         ? { ...parsedCmd.env, CODEX_HOME: codexProfile.home }
         : { ...parsedCmd.env };
       const env = { ...gitEnv, ...storedEnv };
-      // An account change never changes the conversation target.
-      let resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
-      if (isRelaunch && codexProfile && this.codexAccounts && command[0] === 'codex') {
-        const fromHome = parsedCmd.env?.CODEX_HOME ?? this.codexAccounts.runHome();
-        if (path.resolve(fromHome) !== path.resolve(codexProfile.home)) {
-          const id = await this.carryCodexConversationAsync(row, fromHome, codexProfile.home);
-          if (!id) throw new AgentError(409, 'Cannot move the exact saved Codex conversation.');
-          resume = this.saveResume(row.id, [command[0], 'resume', id]);
-        }
-      }
       // Other agents (Claude, Grok...) call the `codex` CLI as a subagent (image generation, review).
       // Give their shell the app's selected Codex login so it is not "Not logged in". The path is a
       // link that follows the selection, never stored, so an account switch reaches them at once
@@ -3259,6 +3260,16 @@ export class AgentSupervisor {
           env.CODEX_HOME = this.codexAccounts.currentHomeLink();
         } catch {
           // No saved Codex login: leave the CLI's own default.
+        }
+      }
+      // An account change never changes the conversation target.
+      let resume = row.resume_json ? (JSON.parse(row.resume_json) as string[]) : null;
+      if (isRelaunch && codexProfile && this.codexAccounts && command[0] === 'codex') {
+        const fromHome = parsedCmd.env?.CODEX_HOME ?? this.codexAccounts.runHome();
+        if (path.resolve(fromHome) !== path.resolve(codexProfile.home)) {
+          const id = await this.carryCodexConversationAsync(row, fromHome, codexProfile.home);
+          if (!id) throw new AgentError(409, 'Cannot move the exact saved Codex conversation.');
+          resume = this.saveResume(row.id, [command[0], 'resume', id]);
         }
       }
       const launch = command;

@@ -13,6 +13,21 @@ const attentionDismiss = z
       .optional(),
   })
   .strict();
+const modelTarget = z
+  .object({
+    providerId: z.enum(['claude', 'codex', 'grok', 'antigravity', 'opencode']),
+    model: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._:/[\],=-]{0,159}$/)
+      .optional(),
+    reasoningEffort: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9_-]{1,32}$/i)
+      .optional(),
+  })
+  .strict();
 const config = z.object({
   id: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(120),
@@ -34,6 +49,10 @@ const config = z.object({
     .array(z.enum(['claude', 'codex', 'grok', 'antigravity', 'opencode']))
     .min(1)
     .max(5),
+  chatModel: modelTarget.optional(),
+  chatBackups: z.array(modelTarget).max(8).optional(),
+  workerModels: z.array(modelTarget).max(8).optional(),
+  autoReturnToPrimary: z.boolean().optional(),
   maxWorkers: z.number().int().min(1).max(32),
   maxWorkersPerProject: z.number().int().min(1).max(8),
   maxWorkersPerProvider: z.number().int().min(1).max(16),

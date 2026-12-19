@@ -12,6 +12,24 @@ export const ORCHESTRATOR_CHAT_PROVIDERS = [
   'antigravity',
 ] as const;
 
+export type OrchestratorFailoverKind =
+  'usage_limit' | 'overloaded' | 'auth_refused' | 'model_unavailable';
+
+/** A provider + optional model and reasoning effort target for chat or worker failover chains. */
+export interface OrchestratorModelTarget {
+  providerId: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+export interface OrchestratorFailoverHold {
+  providerId: string;
+  model: string | null;
+  kind: OrchestratorFailoverKind;
+  until: string | null;
+  reason: string;
+}
+
 export interface OrchestratorConfig {
   id: string;
   name: string;
@@ -55,6 +73,14 @@ export interface OrchestratorConfig {
    */
   priorityProjectIds?: number[];
   providers: string[];
+  /** Preferred main model for the orchestrator's own chat; falls back to `providers[0]`. */
+  chatModel?: OrchestratorModelTarget;
+  /** Ordered backup targets for the orchestrator's own chat when the main model hits limits or fails. */
+  chatBackups?: OrchestratorModelTarget[];
+  /** Ordered main + backup targets for dispatched workers; overrides bare `providers` when set. */
+  workerModels?: OrchestratorModelTarget[];
+  /** Return the orchestrator chat to `chatModel` automatically once its limit resets. Default true. */
+  autoReturnToPrimary?: boolean;
   maxWorkers: number;
   maxWorkersPerProject: number;
   maxWorkersPerProvider: number;
@@ -95,6 +121,7 @@ export type OrchestratorWaitReason =
 export interface OrchestratorExecutionStatus {
   executing: boolean;
   lastTickAt: string | null;
+  heldTargets?: OrchestratorFailoverHold[];
 }
 
 export interface OrchestratorPlanDecision {
@@ -107,6 +134,8 @@ export interface OrchestratorPlanDecision {
   projectId: number;
   action: 'dispatch' | 'review' | 'wait';
   providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
   reason: string;
   waitReason?: OrchestratorWaitReason;
   occupancy?: {

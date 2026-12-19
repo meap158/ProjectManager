@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { SessionSupervision } from './sessionSupervision.js';
 import { OrchestratorAssignments } from './assignments.js';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +34,11 @@ import {
   workspaceLiveAssignments,
 } from './workspaceRuns.js';
 import { planOrchestration, type OrchestratorPlanningSnapshot } from './planner.js';
+import {
+  classifyFailoverError,
+  effectiveWorkerModels,
+  OrchestratorFailoverGate,
+} from './failoverGate.js';
 import { orchestratorSessionIds, ownedCardIds, ownedSessionIds } from './ownedWorkers.js';
 import { orchestratorRunLevel } from './runLevel.js';
 import { planningRuns } from './planningRuns.js';
@@ -130,6 +136,8 @@ export class OrchestratorService {
     });
   }
 
+  readonly failoverGate = new OrchestratorFailoverGate();
+  private readonly classifiedFailedRuns = new Set<number>();
   readonly sessionSupervision: SessionSupervision;
   constructor(
     private db: Db,
@@ -159,6 +167,7 @@ export class OrchestratorService {
       status: {
         executing: this.executing,
         lastTickAt: this.lastTickAt,
+        heldTargets: this.failoverGate.snapshot(),
       },
     };
   }
@@ -375,6 +384,7 @@ export class OrchestratorService {
       limits: readLimits(this.dataDir),
       blockedCardIds: new OrchestratorAssignments(this.db).blockedCards(),
       resourceBlock: resourceBlock(scopeFolders(this.db, instance.projectIds)),
+      failoverGate: this.failoverGate,
     });
     const page = decisions.slice(offset, offset + limit);
     const retryPlans = new OrchestratorAssignments(this.db).retryPlans(
@@ -446,6 +456,7 @@ export class OrchestratorService {
     const index = state.instances.findIndex((i) => i.id === instance.id);
     if (index < 0) state.instances.push(instance);
     else state.instances[index] = instance;
+    this.failoverGate.clearAll();
     this.persist(state);
     return instance;
   }
@@ -729,6 +740,70 @@ export class OrchestratorService {
     }
   }
 
+  /**
+   * Inspects recently failed orchestrator worker runs and places temporary holds on
+   * `(providerId, model)` targets that failed with usage limits, overload, auth, or
+   * unavailable-model errors so the planner immediately fails over to the next backup.
+   */
+  private observeFailedRuns(): void {
+    const cutoff = new Date(Date.now() - 10 * 60_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT id, orchestrator_id, card_id, provider_id, command_json, log_path, error
+           FROM agent_runs
+          WHERE status = 'failed'
+            AND orchestrator_id IS NOT NULL
+            AND ended_at >= ?
+          ORDER BY id DESC
+          LIMIT 25`,
+      )
+      .all(cutoff) as {
+      id: number;
+      orchestrator_id: string;
+      card_id: number | null;
+      provider_id: string;
+      command_json: string;
+      log_path: string;
+      error: string | null;
+    }[];
+    for (const row of rows) {
+      if (this.classifiedFailedRuns.has(row.id)) continue;
+      this.classifiedFailedRuns.add(row.id);
+      if (this.classifiedFailedRuns.size > 500) {
+        this.classifiedFailedRuns.delete(this.classifiedFailedRuns.values().next().value!);
+      }
+      let tail = row.error ?? '';
+      try {
+        if (row.log_path && existsSync(row.log_path)) {
+          const size = statSync(row.log_path).size;
+          const raw = readFileSync(row.log_path, 'utf8');
+          tail = `${tail}\n${size > 4000 ? raw.slice(-4000) : raw}`;
+        }
+      } catch {
+        // Ignore unreadable run logs.
+      }
+      const kind = classifyFailoverError(tail);
+      if (!kind) continue;
+      let model: string | undefined;
+      try {
+        const parsed = JSON.parse(row.command_json) as { command?: string[] };
+        const cmd = parsed.command ?? [];
+        const idx = cmd.findIndex((arg) => arg === '-m' || arg === '--model');
+        if (idx >= 0 && typeof cmd[idx + 1] === 'string') model = cmd[idx + 1];
+      } catch {
+        // Ignore malformed command_json.
+      }
+      this.failoverGate.hold({ providerId: row.provider_id, model }, kind);
+      this.event({
+        orchestratorId: row.orchestrator_id,
+        ...(row.card_id != null ? { cardId: row.card_id } : {}),
+        runId: row.id,
+        action: 'failover',
+        message: `Held ${model ? `${row.provider_id} (${model})` : row.provider_id} after ${kind.replace('_', ' ')} on run ${row.id}; using backup target`,
+      });
+    }
+  }
+
   private async executeLeased(
     assignments: OrchestratorAssignments,
     epoch: number,
@@ -736,6 +811,7 @@ export class OrchestratorService {
   ) {
     const generation = this.generation;
     assignments.reconcile();
+    this.observeFailedRuns();
     const providers = (await providerStatuses()).filter((p) => p.available).map((p) => p.id);
     if (generation !== this.generation || !assignments.isLeaseValid(this.owner, epoch)) return;
     // Masters with the same scope share an immutable scheduling snapshot until this
@@ -812,6 +888,7 @@ export class OrchestratorService {
           limits: readLimits(this.dataDir),
           blockedCardIds: assignments.blockedCards(),
           resourceBlock: resourceBlock(scopeFolders(this.db, initial.projectIds)),
+          failoverGate: this.failoverGate,
         };
       };
       const snapshot = (fresh = false) => {
@@ -925,6 +1002,8 @@ export class OrchestratorService {
           const situation = this.situation(initial.id);
           const run = await this.supervisor.dispatchCard(fresh.projectId, fresh.cardId, {
             providerId: fresh.providerId,
+            ...(fresh.model ? { model: fresh.model } : {}),
+            ...(fresh.reasoningEffort ? { reasoningEffort: fresh.reasoningEffort } : {}),
             // The Settings permission level, as a session would get (PM-419).
             ...(await orchestratorRunLevel(this.db, fresh.providerId!)),
             orchestratorId: initial.id,
@@ -934,12 +1013,15 @@ export class OrchestratorService {
             canCommit: () => {
               superseded = false;
               const policy = this.currentPolicy(initial.id);
+              const allowedProviders = policy
+                ? new Set(effectiveWorkerModels(policy).map((t) => t.providerId))
+                : new Set<string>();
               if (
                 generation !== this.generation ||
                 !assignments.isLeaseValid(this.owner, epoch) ||
                 !policy?.enabled ||
                 policy.strategy === 'observe' ||
-                !policy.providers.includes(fresh.providerId!)
+                !allowedProviders.has(fresh.providerId!)
               )
                 return false;
               const latest = snapshot(true);
@@ -958,7 +1040,17 @@ export class OrchestratorService {
               const blockedCardIds = new Set(latest.blockedCardIds);
               blockedCardIds.delete(fresh.cardId);
               const checked = planOrchestration(
-                { ...policy, providers: [fresh.providerId!] },
+                {
+                  ...policy,
+                  providers: [fresh.providerId!],
+                  workerModels: [
+                    {
+                      providerId: fresh.providerId!,
+                      ...(fresh.model ? { model: fresh.model } : {}),
+                      ...(fresh.reasoningEffort ? { reasoningEffort: fresh.reasoningEffort } : {}),
+                    },
+                  ],
+                },
                 {
                   ...latest,
                   blockedCardIds,
@@ -977,7 +1069,7 @@ export class OrchestratorService {
             cardId: fresh.cardId,
             runId: run.id,
             action: 'dispatched',
-            message: `Worker ${run.id} started with ${fresh.providerId}`,
+            message: `Worker ${run.id} started with ${fresh.model ? `${fresh.providerId} (${fresh.model})` : fresh.providerId}`,
           });
         } catch (e) {
           if (

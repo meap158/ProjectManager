@@ -2,9 +2,11 @@ import type { AgentRun, AgentSession, Card } from '../../shared/types.js';
 import type { ProviderLimits } from '../../shared/limits.js';
 import { MAX_SESSIONS_PER_PROJECT } from '../agents/supervisor.js';
 import type {
+  OrchestratorModelTarget,
   OrchestratorWaitReason,
   OrchestratorProviderBlocker,
 } from '../../shared/orchestrator.js';
+import { effectiveWorkerModels, type OrchestratorFailoverGate } from './failoverGate.js';
 
 export type PlanningRun = Pick<
   AgentRun,
@@ -18,6 +20,7 @@ export interface OrchestratorPolicy {
   /** Projects served before the rest (PM-430); rotation still applies within each group. */
   priorityProjectIds?: number[];
   providers: string[];
+  workerModels?: OrchestratorModelTarget[];
   maxWorkers: number;
   maxWorkersPerProject: number;
   maxWorkersPerProvider: number;
@@ -30,6 +33,8 @@ export interface OrchestratorDecision {
   projectId: number;
   action: 'dispatch' | 'review' | 'wait';
   providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
   reason: string;
   waitReason?: OrchestratorWaitReason;
   occupancy?: {
@@ -77,6 +82,8 @@ export interface OrchestratorPlanningSnapshot {
    * low disk space or memory. Cards that would start a worker wait with this reason.
    */
   resourceBlock?: string;
+  /** Optional runtime failover gate tracking temporarily held (provider, model) targets. */
+  failoverGate?: OrchestratorFailoverGate;
 }
 
 /** Pure scheduling: execution must revalidate the snapshot before dispatching. */
@@ -175,7 +182,7 @@ export function planOrchestration(
     const decide = (
       action: OrchestratorDecision['action'],
       reason: string,
-      providerId?: string,
+      target?: OrchestratorModelTarget,
       waitReason?: OrchestratorWaitReason,
       providerBlockers?: OrchestratorDecision['providerBlockers'],
     ) =>
@@ -184,7 +191,9 @@ export function planOrchestration(
         projectId: card.projectId,
         action,
         reason,
-        ...(providerId ? { providerId } : {}),
+        ...(target?.providerId ? { providerId: target.providerId } : {}),
+        ...(target?.model ? { model: target.model } : {}),
+        ...(target?.reasoningEffort ? { reasoningEffort: target.reasoningEffort } : {}),
         ...(waitReason ? { waitReason } : {}),
         occupancy: {
           managedWorkers: totalScoped,
@@ -264,13 +273,22 @@ export function planOrchestration(
       continue;
     }
     const providerBlockers: NonNullable<OrchestratorDecision['providerBlockers']> = [];
-    const eligible = policy.providers.filter((providerId) => {
+    const candidateTargets = effectiveWorkerModels(policy);
+    const eligible = candidateTargets.filter((target) => {
+      const providerId = target.providerId;
       const block = (code: NonNullable<OrchestratorProviderBlocker['code']>, detail: string) => {
         providerBlockers.push({ providerId, code, detail });
         return false;
       };
       if (!snapshot.availableProviders.includes(providerId))
         return block('unavailable', 'CLI unavailable; check installation and PATH');
+      const hold = snapshot.failoverGate?.getHold(target, now);
+      if (hold) {
+        return block(
+          hold.kind === 'usage_limit' ? 'quota_reserve' : 'unavailable',
+          target.model ? `${target.model}: ${hold.reason}` : hold.reason,
+        );
+      }
       if (
         !sessionStart &&
         providerCount(providerId) + (reservedProviders.get(providerId) ?? 0) >=
@@ -320,8 +338,8 @@ export function planOrchestration(
         );
       return true;
     });
-    const providerId = eligible[0];
-    if (!providerId) {
+    const chosen = eligible[0];
+    if (!chosen) {
       const waitReason: OrchestratorWaitReason = providerBlockers.some((b) => b.code === 'capacity')
         ? 'provider_capacity'
         : providerBlockers.some((b) => b.code === 'quota_reserve')
@@ -335,13 +353,13 @@ export function planOrchestration(
     totalScoped++;
     totalWorkers++;
     reservedProjects.set(card.projectId, (reservedProjects.get(card.projectId) ?? 0) + 1);
-    reservedProviders.set(providerId, (reservedProviders.get(providerId) ?? 0) + 1);
+    reservedProviders.set(chosen.providerId, (reservedProviders.get(chosen.providerId) ?? 0) + 1);
     decide(
       'dispatch',
       card.status === 'in_progress'
         ? 'Recover work with no live worker'
         : 'Start the next ready board task',
-      providerId,
+      chosen,
     );
   }
   return decisions;

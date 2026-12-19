@@ -10,6 +10,7 @@ import { PROVIDER_LABELS } from '../components/icons';
 import type { AgentSession, ProjectSummary } from '../../../shared/types';
 import type {
   OrchestratorConfig,
+  OrchestratorModelTarget,
   OrchestratorState,
   OrchestratorCardSummary,
   OrchestratorEvent,
@@ -1503,17 +1504,39 @@ export function OrchestratorPage() {
                 event.preventDefault();
                 void perform(async () => {
                   // The scope as the chosen mode means it (PM-528).
-                  const { excludedProjectIds: _excluded, ...rest } = draft;
+                  const {
+                    excludedProjectIds: _excluded,
+                    chatModel: rawChatModel,
+                    chatBackups: rawChatBackups,
+                    workerModels: rawWorkerModels,
+                    ...rest
+                  } = draft;
                   void _excluded;
+                  const cleanTarget = (t: OrchestratorModelTarget): OrchestratorModelTarget => ({
+                    providerId: t.providerId,
+                    ...(t.model?.trim() ? { model: t.model.trim() } : {}),
+                    ...(t.reasoningEffort?.trim()
+                      ? { reasoningEffort: t.reasoningEffort.trim() }
+                      : {}),
+                  });
+                  const modelFields = {
+                    ...(rawChatModel ? { chatModel: cleanTarget(rawChatModel) } : {}),
+                    ...(rawChatBackups?.length
+                      ? { chatBackups: rawChatBackups.map(cleanTarget) }
+                      : {}),
+                    ...(rawWorkerModels?.length
+                      ? { workerModels: rawWorkerModels.map(cleanTarget) }
+                      : {}),
+                  };
                   const excluded = (draft.excludedProjectIds ?? []).filter((id) =>
                     projects.some((p) => p.id === id),
                   );
                   await api.saveOrchestrator(
                     scopeMode === 'except' && excluded.length
-                      ? { ...rest, projectIds: [], excludedProjectIds: excluded }
+                      ? { ...rest, ...modelFields, projectIds: [], excludedProjectIds: excluded }
                       : scopeMode === 'all' || scopeMode === 'except'
-                        ? { ...rest, projectIds: [] }
-                        : rest,
+                        ? { ...rest, ...modelFields, projectIds: [] }
+                        : { ...rest, ...modelFields },
                   );
                   setDraft(defaults);
                   setShowForm(false);
@@ -1670,6 +1693,242 @@ export function OrchestratorPage() {
                     />
                   </label>
                 </div>
+              </div>
+
+              <div className="orchestrator-form-section">
+                <details
+                  open={Boolean(
+                    draft.chatModel || draft.chatBackups?.length || draft.workerModels?.length,
+                  )}
+                >
+                  <summary
+                    className="orchestrator-form-section-title"
+                    style={{ cursor: 'pointer' }}
+                  >
+                    Main and backup models (optional)
+                  </summary>
+                  <p className="faint" style={{ fontSize: 12, margin: '6px 0 10px' }}>
+                    Pin specific models and ordered fallbacks for the orchestrator chat and workers.
+                    When a model hits its limit or fails, the orchestrator moves to the next healthy
+                    backup automatically.
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
+                      <label style={{ minWidth: 140 }}>
+                        Main chat provider
+                        <select
+                          className="input"
+                          value={draft.chatModel?.providerId ?? ''}
+                          onChange={(e) => {
+                            const providerId = e.target.value;
+                            setDraft({
+                              ...draft,
+                              chatModel: providerId
+                                ? {
+                                    providerId,
+                                    model: draft.chatModel?.model,
+                                    reasoningEffort: draft.chatModel?.reasoningEffort,
+                                  }
+                                : undefined,
+                            });
+                          }}
+                        >
+                          <option value="">First available</option>
+                          {['codex', 'claude', 'antigravity', 'grok', 'opencode'].map((id) => (
+                            <option key={id} value={id}>
+                              {PROVIDER_LABELS[id] ?? id}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {draft.chatModel && (
+                        <>
+                          <label style={{ flex: 1, minWidth: 140 }}>
+                            Main chat model
+                            <input
+                              className="input"
+                              placeholder="CLI default"
+                              value={draft.chatModel.model ?? ''}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  chatModel: { ...draft.chatModel!, model: e.target.value },
+                                })
+                              }
+                            />
+                          </label>
+                          <label style={{ width: 110 }}>
+                            Effort
+                            <input
+                              className="input"
+                              placeholder="default"
+                              value={draft.chatModel.reasoningEffort ?? ''}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  chatModel: {
+                                    ...draft.chatModel!,
+                                    reasoningEffort: e.target.value,
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                    </div>
+
+                    {(
+                      [
+                        {
+                          key: 'chatBackups' as const,
+                          title: 'Chat backup models',
+                          addLabel: 'Add chat backup',
+                        },
+                        {
+                          key: 'workerModels' as const,
+                          title: 'Worker model failover order',
+                          addLabel: 'Add worker model',
+                        },
+                      ] as const
+                    ).map(({ key, title, addLabel }) => {
+                      const list = draft[key] ?? [];
+                      const updateList = (next: OrchestratorModelTarget[]) =>
+                        setDraft({ ...draft, [key]: next.length ? next : undefined });
+                      return (
+                        <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <span style={{ fontSize: 12, fontWeight: 600 }}>{title}</span>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={list.length >= 8}
+                              onClick={() =>
+                                updateList([...list, { providerId: draft.providers[0] ?? 'codex' }])
+                              }
+                            >
+                              {addLabel}
+                            </button>
+                          </div>
+                          {list.map((entry, idx) => (
+                            <div
+                              key={`${key}-${idx}`}
+                              style={{
+                                display: 'flex',
+                                gap: 6,
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                              }}
+                            >
+                              <select
+                                className="input"
+                                aria-label={`${title} ${idx + 1} provider`}
+                                style={{ width: 130 }}
+                                value={entry.providerId}
+                                onChange={(e) =>
+                                  updateList(
+                                    list.map((item, i) =>
+                                      i === idx ? { ...item, providerId: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                              >
+                                {['codex', 'claude', 'antigravity', 'grok', 'opencode'].map(
+                                  (id) => (
+                                    <option key={id} value={id}>
+                                      {PROVIDER_LABELS[id] ?? id}
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+                              <input
+                                className="input"
+                                aria-label={`${title} ${idx + 1} model`}
+                                style={{ flex: 1, minWidth: 130 }}
+                                placeholder="Model ID (optional)"
+                                value={entry.model ?? ''}
+                                onChange={(e) =>
+                                  updateList(
+                                    list.map((item, i) =>
+                                      i === idx ? { ...item, model: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                              />
+                              <input
+                                className="input"
+                                aria-label={`${title} ${idx + 1} effort`}
+                                style={{ width: 92 }}
+                                placeholder="Effort"
+                                value={entry.reasoningEffort ?? ''}
+                                onChange={(e) =>
+                                  updateList(
+                                    list.map((item, i) =>
+                                      i === idx
+                                        ? { ...item, reasoningEffort: e.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={idx === 0}
+                                aria-label={`Move ${title} ${idx + 1} up`}
+                                onClick={() => {
+                                  const next = [...list];
+                                  [next[idx - 1], next[idx]] = [next[idx]!, next[idx - 1]!];
+                                  updateList(next);
+                                }}
+                              >
+                                Up
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={idx === list.length - 1}
+                                aria-label={`Move ${title} ${idx + 1} down`}
+                                onClick={() => {
+                                  const next = [...list];
+                                  [next[idx + 1], next[idx]] = [next[idx]!, next[idx + 1]!];
+                                  updateList(next);
+                                }}
+                              >
+                                Down
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                aria-label={`Remove ${title} ${idx + 1}`}
+                                onClick={() => updateList(list.filter((_, i) => i !== idx))}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+
+                    <label className="checkbox-line">
+                      <input
+                        type="checkbox"
+                        checked={draft.autoReturnToPrimary !== false}
+                        onChange={(e) =>
+                          setDraft({ ...draft, autoReturnToPrimary: e.target.checked })
+                        }
+                      />
+                      <span>Return chat to primary model automatically once its limit resets</span>
+                    </label>
+                  </div>
+                </details>
               </div>
 
               <div className="orchestrator-form-section">

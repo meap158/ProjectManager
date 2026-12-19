@@ -38,6 +38,7 @@ import type {
   OrchestratorConfig,
   OrchestratorEvent,
   OrchestratorChatWork,
+  OrchestratorModelTarget,
   GoalEvent,
   GoalCard,
   GoalVerification,
@@ -45,6 +46,7 @@ import type {
   CardGoal,
   OrchestratorGoalView,
 } from '../../shared/orchestrator.js';
+import { classifyFailoverError, effectiveChatModels } from './failoverGate.js';
 import type { OrchestratorToolHost } from '../boardMcp.js';
 import { cardContext } from './situation.js';
 import { planOrchestration } from './planner.js';
@@ -682,17 +684,94 @@ export class OrchestratorChat implements OrchestratorToolHost {
     }
   }
 
+  /**
+   * Serializes `open()` per orchestrator so two clicks cannot create two chat sessions.
+   */
   private opening = new Set<string>();
+  /** Primary chat model to return to once a failover hold clears. */
+  private chatReturnTarget = new Map<string, OrchestratorModelTarget>();
 
-  private async openOnce(id: string, providerId?: string, prompt?: string): Promise<AgentSession> {
+  private configuredChatProviders(instance: OrchestratorConfig): Set<string> {
+    return new Set([
+      ...instance.providers,
+      ...effectiveChatModels(instance).map((target) => target.providerId),
+    ]);
+  }
+
+  private targetLabel(target: OrchestratorModelTarget): string {
+    return target.model ? `${target.providerId} (${target.model})` : target.providerId;
+  }
+
+  private sessionModelOf(session: AgentSession): string | undefined {
+    const idx = session.command.findIndex((arg) => arg === '-m' || arg === '--model');
+    return idx >= 0 ? session.command[idx + 1] : undefined;
+  }
+
+  private providerQuotaExhausted(instance: OrchestratorConfig, providerId: string): boolean {
+    const limits = readLimits(this.dataDir).find((entry) => entry.providerId === providerId);
+    if (!limits || !limits.windows.length) return false;
+    const asOf = Date.parse(limits.asOf);
+    if (!Number.isFinite(asOf) || Date.now() - asOf > instance.quotaMaxAgeMs) return false;
+    return limits.windows.some(
+      (window) =>
+        !window.resetSinceReport &&
+        Number.isFinite(window.usedPercent) &&
+        window.usedPercent >= 100 - instance.reservePercent,
+    );
+  }
+
+  private pickChatTarget(
+    instance: OrchestratorConfig,
+    available: ReadonlySet<string>,
+    requestedProviderId?: string,
+    exclude?: OrchestratorModelTarget,
+  ): OrchestratorModelTarget | null {
+    const chain = effectiveChatModels(instance).filter(
+      (target) =>
+        CHAT_PROVIDERS.includes(target.providerId) &&
+        available.has(target.providerId) &&
+        (!requestedProviderId || target.providerId === requestedProviderId) &&
+        (!exclude ||
+          target.providerId !== exclude.providerId ||
+          (target.model ?? '') !== (exclude.model ?? '')),
+    );
+    if (
+      !chain.length &&
+      requestedProviderId &&
+      CHAT_PROVIDERS.includes(requestedProviderId) &&
+      available.has(requestedProviderId)
+    ) {
+      return { providerId: requestedProviderId };
+    }
+    const healthy = chain.find(
+      (target) =>
+        !this.service.failoverGate?.isHeld(target) &&
+        !this.providerQuotaExhausted(instance, target.providerId),
+    );
+    if (healthy) return healthy;
+    const unheld = chain.find((target) => !this.service.failoverGate?.isHeld(target));
+    return unheld ?? chain[0] ?? null;
+  }
+
+  private async openOnce(
+    id: string,
+    providerId?: string,
+    prompt?: string,
+    targetOverride?: OrchestratorModelTarget,
+  ): Promise<AgentSession> {
     let instance = this.instance(id);
-    if (providerId && !instance.providers.includes(providerId))
-      throw new AgentError(400, `Choose a configured provider: ${instance.providers.join(', ')}`);
+    const allowedProviders = this.configuredChatProviders(instance);
+    if (providerId && !allowedProviders.has(providerId))
+      throw new AgentError(
+        400,
+        `Choose a configured provider: ${[...allowedProviders].join(', ')}`,
+      );
     const cwd = this.writeBriefing(instance);
     const existing = this.session(id);
     if (
+      !targetOverride &&
       existing &&
-      instance.providers.includes(existing.providerId) &&
+      allowedProviders.has(existing.providerId) &&
       (!providerId || providerId === existing.providerId)
     ) {
       return existing.status === 'running' ? existing : this.supervisor.startSession(existing.id);
@@ -706,20 +785,30 @@ export class OrchestratorChat implements OrchestratorToolHost {
     );
     // Discovery can yield while the user edits or deletes this master.
     instance = this.instance(id);
-    if (providerId && !instance.providers.includes(providerId))
-      throw new AgentError(400, `Choose a configured provider: ${instance.providers.join(', ')}`);
+    const refreshedAllowed = this.configuredChatProviders(instance);
+    if (providerId && !refreshedAllowed.has(providerId))
+      throw new AgentError(
+        400,
+        `Choose a configured provider: ${[...refreshedAllowed].join(', ')}`,
+      );
     const currentHome = this.scope(instance)[0];
     if (!currentHome) throw new AgentError(400, 'This orchestrator has no projects in scope');
     this.writeBriefing(instance);
-    const provider =
-      providerId ?? instance.providers.find((p) => CHAT_PROVIDERS.includes(p) && available.has(p));
-    if (!provider || !CHAT_PROVIDERS.includes(provider) || !available.has(provider))
+    const chosen = targetOverride
+      ? CHAT_PROVIDERS.includes(targetOverride.providerId) &&
+        available.has(targetOverride.providerId)
+        ? targetOverride
+        : null
+      : this.pickChatTarget(instance, available, providerId);
+    if (!chosen)
       throw new AgentError(
         400,
         `The orchestrator chat needs one of: ${CHAT_PROVIDERS.join(', ')} (installed)`,
       );
     return this.supervisor.createSession(currentHome.id, {
-      providerId: provider,
+      providerId: chosen.providerId,
+      ...(chosen.model ? { model: chosen.model } : {}),
+      ...(chosen.reasoningEffort ? { reasoningEffort: chosen.reasoningEffort } : {}),
       name: `Orchestrator · ${instance.name}`.slice(0, 80),
       cwd,
       orchestratorId: id,
@@ -753,8 +842,9 @@ export class OrchestratorChat implements OrchestratorToolHost {
             ? `\n\n${goalStatusBlock(activeGoals(this.db, id).map((g) => this.goalView(config, g)))}`
             : '');
     const request = prompt(instance);
+    const allowedProviders = this.configuredChatProviders(instance);
     let existing = this.session(id);
-    if (!existing || !instance.providers.includes(existing.providerId))
+    if (!existing || !allowedProviders.has(existing.providerId))
       return this.open(id, undefined, `${openingLine(instance)}\n\n${request}`);
     if (existing.status !== 'running') {
       existing = await this.open(id);
@@ -764,11 +854,45 @@ export class OrchestratorChat implements OrchestratorToolHost {
     if (!live || live.status !== 'running')
       throw new AgentError(409, 'The orchestrator chat is stopped; reopen it before checking');
     const currentInstance = this.instance(id);
-    if (!currentInstance.providers.includes(live.providerId))
+    const currentAllowed = this.configuredChatProviders(currentInstance);
+    if (!currentAllowed.has(live.providerId))
       throw new AgentError(
         409,
         'The chat agent was removed from this orchestrator; stop it and choose a configured agent',
       );
+    // Automatic chat failover when the active chat hits a usage limit or provider failure,
+    // and automatic return to primary once the primary target recovers.
+    const currentTarget: OrchestratorModelTarget = {
+      providerId: live.providerId,
+      model: this.sessionModelOf(live),
+    };
+    const screen = this.supervisor.sessionScreen(live.id, 3000) ?? '';
+    const screenFailure = classifyFailoverError(screen);
+    if (screenFailure && !ownerDrafting(live)) {
+      this.service.failoverGate?.hold(currentTarget, screenFailure);
+      const available = new Set(
+        (await providerStatuses()).filter((p) => p.available).map((p) => p.id),
+      );
+      const backup = this.pickChatTarget(currentInstance, available, undefined, currentTarget);
+      if (backup) {
+        const primary = effectiveChatModels(currentInstance)[0];
+        if (currentInstance.autoReturnToPrimary !== false && primary) {
+          this.chatReturnTarget.set(id, primary);
+        }
+        await this.supervisor.stopSession(live.id);
+        this.record(
+          id,
+          'failover',
+          `Chat hit ${screenFailure.replace('_', ' ')} on ${this.targetLabel(currentTarget)}; switched to backup ${this.targetLabel(backup)}`,
+        );
+        return this.openOnce(
+          id,
+          backup.providerId,
+          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}`,
+          backup,
+        );
+      }
+    }
     if (live.tailState === 'running' || live.tailState === 'input')
       throw new AgentError(
         409,
@@ -777,6 +901,34 @@ export class OrchestratorChat implements OrchestratorToolHost {
           : 'The orchestrator chat is busy; wait for it or open it to steer',
       );
     if (ownerDrafting(live)) throw new AgentError(409, DRAFT_REFUSAL);
+    const returnTarget = this.chatReturnTarget.get(id);
+    if (
+      returnTarget &&
+      currentInstance.autoReturnToPrimary !== false &&
+      (returnTarget.providerId !== currentTarget.providerId ||
+        (returnTarget.model ?? '') !== (currentTarget.model ?? '')) &&
+      !this.service.failoverGate?.isHeld(returnTarget) &&
+      !this.providerQuotaExhausted(currentInstance, returnTarget.providerId)
+    ) {
+      const available = new Set(
+        (await providerStatuses()).filter((p) => p.available).map((p) => p.id),
+      );
+      if (available.has(returnTarget.providerId)) {
+        this.chatReturnTarget.delete(id);
+        await this.supervisor.stopSession(live.id);
+        this.record(
+          id,
+          'failover',
+          `Primary chat model ${this.targetLabel(returnTarget)} is available again; returning from ${this.targetLabel(currentTarget)}`,
+        );
+        return this.openOnce(
+          id,
+          returnTarget.providerId,
+          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}`,
+          returnTarget,
+        );
+      }
+    }
     this.writeBriefing(currentInstance);
     this.supervisor.sendInput(live.id, `\x1b[200~${prompt(currentInstance)}\x1b[201~\r`, false);
     this.record(

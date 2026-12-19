@@ -227,9 +227,46 @@ function defaultShell(): string[] {
 
 /** argv for an interactive session: the CLI's REPL, pinned to our session id when supported,
     optionally starting on a first prompt (e.g. the Kanban card's task). */
+const VALID_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/[\],=-]{0,159}$/;
+const VALID_EFFORT = /^[a-z0-9_-]{1,32}$/;
+
+export function nativeModelArgs(
+  providerId: string,
+  model?: string,
+  reasoningEffort?: string,
+): string[] {
+  const args: string[] = [];
+  const trimmedModel = model?.trim();
+  if (trimmedModel && VALID_MODEL_ID.test(trimmedModel)) {
+    if (providerId === 'claude' || providerId === 'antigravity') {
+      args.push('--model', trimmedModel);
+    } else if (providerId === 'codex' || providerId === 'grok' || providerId === 'opencode') {
+      args.push('-m', trimmedModel);
+    }
+  }
+  const trimmedEffort = reasoningEffort?.trim().toLowerCase();
+  if (trimmedEffort && VALID_EFFORT.test(trimmedEffort)) {
+    if (providerId === 'grok') {
+      args.push('--reasoning-effort', trimmedEffort);
+    } else if (providerId === 'claude') {
+      args.push('--effort', trimmedEffort);
+    } else if (providerId === 'codex') {
+      args.push('-c', `model_reasoning_effort="${trimmedEffort}"`);
+    }
+  }
+  return args;
+}
+
 export function buildInteractiveArgv(
   provider: AgentProvider,
-  options: { sessionId?: string; name?: string; prompt?: string; images?: string[] } = {},
+  options: {
+    sessionId?: string;
+    name?: string;
+    prompt?: string;
+    images?: string[];
+    model?: string;
+    reasoningEffort?: string;
+  } = {},
 ): string[] {
   if (provider.id === 'shell') return defaultShell();
   if (provider.id === 'custom' || !provider.binary) return [];
@@ -243,6 +280,7 @@ export function buildInteractiveArgv(
     );
   return [
     provider.binary,
+    ...nativeModelArgs(provider.id, options.model, options.reasoningEffort),
     ...nativeImageArgs(provider.id, options.images ?? [], true),
     ...(options.sessionId && provider.sessionIdArgs ? fill(provider.sessionIdArgs) : []),
     ...(options.name && provider.nameArg ? [provider.nameArg, options.name] : []),
@@ -313,6 +351,7 @@ export function buildDispatchArgv(
   images: string[] = [],
   /** Claude only: a `--permission-mode` that replaces the autonomy's own (PM-419, 'auto'). */
   permissionMode: string | null = null,
+  modelOptions: { model?: string; reasoningEffort?: string } = {},
 ): string[] {
   if (provider.id === 'shell') return defaultShell();
   if (!provider.binary) return [];
@@ -320,6 +359,7 @@ export function buildDispatchArgv(
     permissionMode && provider.id === 'claude'
       ? ['--permission-mode', permissionMode]
       : (provider.autonomyArgs?.[autonomy] ?? []);
+  const modelArgs = nativeModelArgs(provider.id, modelOptions.model, modelOptions.reasoningEffort);
   const hasPlaceholder = provider.argsTemplate.includes(PROMPT_PLACEHOLDER);
   const template = hasPlaceholder
     ? provider.argsTemplate
@@ -331,6 +371,7 @@ export function buildDispatchArgv(
   return [
     provider.binary,
     ...filled.slice(0, splitAt),
+    ...modelArgs,
     ...extra,
     ...nativeImageArgs(provider.id, images, false),
     ...filled.slice(splitAt),
