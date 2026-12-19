@@ -205,20 +205,56 @@ function historyWorkspace(file: string): string | null {
   return null;
 }
 
+function normalizeWorkspaceCandidate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return path.resolve(fileURLToPath(trimmed)).toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return path.resolve(trimmed).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Collects every workspace folder recorded on this conversation (multi-workspace and history). */
+function conversationWorkspaces(metaData: Uint8Array | undefined, file: string): Set<string> {
+  const workspaces = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    if (!value) return;
+    const normalized = normalizeWorkspaceCandidate(value);
+    if (normalized) workspaces.add(normalized);
+  };
+  if (metaData) {
+    const decoded = decodeMessage(Buffer.from(metaData));
+    for (const entry of decoded?.get(1) ?? []) {
+      if (!Buffer.isBuffer(entry)) continue;
+      const sub = decodeMessage(entry);
+      if (!sub) continue;
+      add(text(sub, 1));
+      add(text(sub, 2));
+    }
+  }
+  // History only fills in when the metadata names no workspace: an explicit mismatch is never
+  // overridden by it (PM-522).
+  if (!workspaces.size) add(historyWorkspace(file));
+  return workspaces;
+}
+
 /** The conversation's last steps, or null when it isn't the session's (other folder) or unreadable. */
 export function readAntigravity(file: string, cwd: string, limit = 600): ChatItem[] | null {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const meta = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get() as
       { data: Uint8Array } | undefined;
-    const folder = meta ? text(at(decodeMessage(Buffer.from(meta.data)), 1), 1) : '';
-    let dir = '';
-    try {
-      dir = folder ? fileURLToPath(folder) : (historyWorkspace(file) ?? '');
-    } catch {
-      dir = '';
-    }
-    if (!dir || path.resolve(dir).toLowerCase() !== path.resolve(cwd).toLowerCase()) return null;
+    const target = path.resolve(cwd).toLowerCase();
+    const workspaces = conversationWorkspaces(meta?.data, file);
+    if (!workspaces.has(target)) return null;
     const rows = db
       .prepare(
         'SELECT idx, step_type AS type, step_payload AS payload FROM steps WHERE step_payload IS NOT NULL ORDER BY idx DESC LIMIT ?',

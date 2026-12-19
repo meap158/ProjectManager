@@ -238,4 +238,41 @@ describe('Antigravity transcripts', () => {
     expect(read.supported).toBe(false);
     expect(read.unavailable).toMatch(/pinned its conversation/);
   });
+
+  it('verifies any workspace entry in a multi-workspace Antigravity conversation', async () => {
+    const multiId = '9c91a3b2-1e71-4f2f-b58f-463b12c2c41c';
+    const firstDir = path.join(home, 'workspace-one');
+    const secondDir = path.join(home, 'workspace-two');
+    const multiDb = new DatabaseSync(path.join(dir, `${multiId}.db`));
+    multiDb.exec(
+      'CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);',
+    );
+    multiDb.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run(
+      'main',
+      encode([
+        [1, [[1, pathToFileURL(firstDir).href]]],
+        [1, [[1, pathToFileURL(secondDir).href]]],
+      ]),
+    );
+    multiDb.prepare('INSERT INTO steps VALUES (?, ?, ?)').run(1, 14, user('Multi workspace'));
+    multiDb.close();
+    const multiResume = JSON.stringify(['agy', '--conversation', multiId]);
+    const read = await readProviderTranscript(
+      'antigravity',
+      multiResume,
+      secondDir,
+      undefined,
+      home,
+    );
+    expect(read.supported).toBe(true);
+    expect(read.items.map((i) => i.text)).toEqual(['Multi workspace']);
+    const unrelated = await readProviderTranscript(
+      'antigravity',
+      multiResume,
+      path.join(home, 'unrelated'),
+      undefined,
+      home,
+    );
+    expect(unrelated.supported).toBe(false);
+  });
 });
