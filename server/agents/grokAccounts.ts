@@ -186,6 +186,8 @@ export class GrokAccounts {
   private signedOut = false;
   private loginRefresh?: NonNullable<NativeAccountsState['loginRefresh']>;
   private quota = new Map<string, { fingerprint: string; account: NativeAccount }>();
+  /** Credential fingerprints the CLI could not renew; re-saving the login changes it. */
+  private readonly unrenewable = new Set<string>();
   private readonly cliProbe: GrokCliProbe | null;
   constructor(
     dataDir: string,
@@ -678,8 +680,11 @@ export class GrokAccounts {
             auth.expiry !== null &&
             (!Number.isFinite(Date.parse(auth.expiry)) || Date.parse(auth.expiry) <= Date.now());
           const renewViaCli = async () => {
-            if (!auth.renewable || !this.cliProbe) throw new GrokAccountError('expired');
+            if (!auth.renewable || !this.cliProbe || this.unrenewable.has(auth.fingerprint))
+              throw new GrokAccountError('expired');
             const probe = await this.cliProbe(auth.raw);
+            if (probe.status === 'expired' && !probe.renewedRaw)
+              this.unrenewable.add(auth.fingerprint);
             if (probe.renewedRaw) {
               try {
                 auth = this.persistRenewed(auth, probe.renewedRaw, isSaved, isCurrent);

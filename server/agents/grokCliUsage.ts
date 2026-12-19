@@ -38,6 +38,30 @@ function stopChild(child: ChildProcessWithoutNullStreams): void {
   }
 }
 
+/** Waits (bounded) for the child to exit so Windows releases its locks on the temp home. */
+async function waitForExit(child: ChildProcessWithoutNullStreams, ms = 3000): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** Whether the isolated auth.json still holds a credential (grok writes {} after a rejected refresh). */
+function hasStoredCredential(authPath: string): boolean {
+  try {
+    if (!existsSync(authPath)) return false;
+    const doc = JSON.parse(readFileSync(authPath, 'utf8')) as unknown;
+    return !!doc && typeof doc === 'object' && !Array.isArray(doc) && Object.keys(doc).length > 0;
+  } catch {
+    // Mid-write or unreadable: let authenticate decide rather than misreport expiry.
+    return true;
+  }
+}
+
 function grokCliEnv(grokHome: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GROK_HOME: grokHome };
   // Never let an ambient API key override the saved OAuth cached_token login.
@@ -167,6 +191,12 @@ export async function probeGrokCliUsage(
     });
     if (init.error) return { status: 'unavailable' };
 
+    // Grok runs its silent refresh before answering initialize. When the saved refresh token is
+    // rejected it empties auth.json, and `authenticate(cached_token)` then falls through to the
+    // interactive grok.com OAuth flow, opening an "Authorize Grok Build" browser page that this
+    // throwaway home can never keep. Report the login as expired instead of ever authenticating.
+    if (!hasStoredCredential(authPath)) return { status: 'expired' };
+
     const auth = await call('authenticate', { methodId: 'cached_token' });
     if (auth.error) {
       const msg = `${auth.error.message ?? ''} ${stderr}`;
@@ -210,7 +240,14 @@ export async function probeGrokCliUsage(
     const message = error instanceof Error ? error.message : String(error);
     return { status: AUTH_ERROR_PATTERN.test(message) ? 'expired' : 'unavailable' };
   } finally {
-    if (child) stopChild(child);
-    rmSync(tempHome, { recursive: true, force: true });
+    if (child) {
+      stopChild(child);
+      await waitForExit(child);
+    }
+    try {
+      rmSync(tempHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // A leftover temp folder is harmless; never fail the probe over cleanup.
+    }
   }
 }
