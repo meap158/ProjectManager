@@ -713,6 +713,7 @@ export function registerAgentRoutes(
                 offset: out.offset,
                 nextOffset: offset,
                 terminalSize: out.terminalSize,
+                bracketedPaste: out.bracketedPaste,
               }),
             });
             // Batch bursts to about a frame: a busy TUI emits hundreds of tiny chunks a second,

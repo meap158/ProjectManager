@@ -733,6 +733,7 @@ export function TerminalView({
       chunkStart: number,
       nextOffset: number,
       terminalSize?: AgentOutput['terminalSize'],
+      bracketedPaste?: boolean,
     ) => {
       if (cancelled) return;
       // Ignore anything fully covered by what we've shown (e.g. a reconnect racing a poll).
@@ -772,6 +773,13 @@ export function TerminalView({
         }
       }
 
+      // A replay that begins mid-log never saw the CLI turn bracketed paste on, so a paste would
+      // go out as typed keys (and a CLI shows every word instead of "Pasted text").
+      if (bracketedPaste && initialOffset > 0 && start === initialOffset)
+        cleanData = cleanData.startsWith('\x1bc')
+          ? '\x1bc\x1b[?2004h' + cleanData.slice(2)
+          : '\x1b[?2004h' + cleanData;
+
       if (start < replayThrough) {
         replaying.current++;
         term.write(cleanData, () => {
@@ -808,15 +816,22 @@ export function TerminalView({
       source.addEventListener('output', (event) => {
         if (cancelled || gen !== generation || controller.source !== source) return;
         serverResponded = true;
-        const { data, offset, nextOffset, terminalSize } = JSON.parse(
+        const { data, offset, nextOffset, terminalSize, bracketedPaste } = JSON.parse(
           (event as MessageEvent<string>).data,
         ) as {
           data: string;
           offset?: number;
           nextOffset: number;
           terminalSize?: AgentOutput['terminalSize'];
+          bracketedPaste?: boolean;
         };
-        write(data, offset ?? nextOffsetOf(data, nextOffset), nextOffset, terminalSize);
+        write(
+          data,
+          offset ?? nextOffsetOf(data, nextOffset),
+          nextOffset,
+          terminalSize,
+          bracketedPaste,
+        );
       });
       source.addEventListener('state', () => {
         if (cancelled || gen !== generation || controller.source !== source) return;
@@ -855,6 +870,7 @@ export function TerminalView({
             out.offset ?? nextOffsetOf(out.data, out.nextOffset),
             out.nextOffset,
             out.terminalSize,
+            out.bracketedPaste,
           );
         else revealDrained();
         if (callbacks.current.paused) {

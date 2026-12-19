@@ -671,6 +671,8 @@ export interface RunChanges {
 /** A slice of a session/run log, addressed by byte offset. */
 export interface AgentOutput {
   terminalSize?: { cols: number; rows: number };
+  /** The CLI had bracketed paste on before this slice began (a tail replay never sees it start). */
+  bracketedPaste?: boolean;
   data: string;
   /**
    * Byte offset `data` starts at: one chunk covers [offset, nextOffset). Always present in

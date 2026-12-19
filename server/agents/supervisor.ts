@@ -124,6 +124,7 @@ import type { HostSessionInfo } from './host/protocol.js';
 import { fetchScript, recipeFor } from './install.js';
 import { processEnv, ptyAvailable, spawnPipe, spawnPty, type AgentProc } from './proc.js';
 import { codexPasteSettleMs, terminalInput } from './terminalInput.js';
+import { bracketedPasteOn } from './bracketedPaste.js';
 import { projectGitEnv } from '../gitIdentity.js';
 import {
   buildDispatchArgv,
@@ -1758,6 +1759,8 @@ export class AgentSupervisor {
   }
 
   async stopSession(id: number): Promise<AgentSession | null> {
+    if (after > 0 && row.terminal === 'pty' && bracketedPasteOn(row.log_path))
+      output.bracketedPaste = true;
     const row = this.getSessionRow(id);
     if (!row) return null;
     this.cancelContinuation(id, 'Cancelled by Stop or Restart');
