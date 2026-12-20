@@ -40,6 +40,22 @@ export function classifyFailoverError(text: string): OrchestratorFailoverKind | 
   return null;
 }
 
+/** How much of the bottom of a chat screen can show a limit or provider error. */
+const CHAT_FAILURE_TAIL_CHARS = 1200;
+
+/**
+ * Whether a chat's screen shows a provider failure that should move it to a backup. Only the
+ * bottom of the screen counts, and only while the chat is not working: a chat that is busy, or
+ * that merely talks about a rate limit or a 429 higher up, must not be stopped over it.
+ */
+export function chatScreenFailure(
+  screen: string,
+  tailState: 'running' | 'idle' | 'input' | null,
+): OrchestratorFailoverKind | null {
+  if (tailState === 'running') return null;
+  return classifyFailoverError(screen.slice(-CHAT_FAILURE_TAIL_CHARS));
+}
+
 /**
  * Tracks temporary holds on `(providerId, model)` targets after usage limits, outages,
  * auth failures, or unavailable models so the orchestrator automatically fails over to

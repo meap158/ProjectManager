@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chatScreenFailure,
   classifyFailoverError,
   effectiveChatModels,
   effectiveWorkerModels,
@@ -167,5 +168,20 @@ describe('OrchestratorFailoverGate', () => {
         reasoningEffort: 'medium',
       }),
     ).toContain('gpt-5.4');
+  });
+});
+
+describe('chatScreenFailure', () => {
+  const limit = "You've hit your usage limit. Try again later.";
+  it('sees a limit at the bottom of an idle chat', () => {
+    expect(chatScreenFailure(`earlier work\n${limit}`, 'idle')).toBe('usage_limit');
+    expect(chatScreenFailure(`earlier work\n${limit}`, 'input')).toBe('usage_limit');
+  });
+  it('ignores a chat that is working', () => {
+    expect(chatScreenFailure(limit, 'running')).toBeNull();
+  });
+  it('ignores a limit that only appears far up the screen', () => {
+    const talk = 'We discussed the 429 rate limit handling in the worker.\n';
+    expect(chatScreenFailure(talk + 'ok\n'.repeat(900), 'idle')).toBeNull();
   });
 });

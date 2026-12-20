@@ -46,7 +46,7 @@ import type {
   CardGoal,
   OrchestratorGoalView,
 } from '../../shared/orchestrator.js';
-import { classifyFailoverError, effectiveChatModels } from './failoverGate.js';
+import { chatScreenFailure, effectiveChatModels } from './failoverGate.js';
 import type { OrchestratorToolHost } from '../boardMcp.js';
 import { cardContext } from './situation.js';
 import { planOrchestration } from './planner.js';
@@ -867,7 +867,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
       model: this.sessionModelOf(live),
     };
     const screen = this.supervisor.sessionScreen(live.id, 3000) ?? '';
-    const screenFailure = classifyFailoverError(screen);
+    const screenFailure = chatScreenFailure(screen, live.tailState);
     if (screenFailure && !ownerDrafting(live)) {
       this.service.failoverGate?.hold(currentTarget, screenFailure);
       const available = new Set(
