@@ -23,6 +23,8 @@ ships.
 9. **One-command launcher**: a root script (launch.bat, start.cmd and the like) sets a window
    title. Does not apply when nothing runs (no app manifest).
 10. **Design system**: DESIGN.md exists. Does not apply when no user interface is found.
+11. **Chrome Web Store publish script**: a Chrome extension has `scripts/publish-extension.mjs` and a
+    git-ignored `.env.cws`. Does not apply when no extension manifest is found. How it works: see below.
 
 ## How it works
 
@@ -73,3 +75,24 @@ Add an entry in Edit SOPs (or to `server/sops.default.yml` for everyone) with it
 For a check the vocabulary cannot express, add a kind to the schema and `runCheck` in
 `server/sops.ts`, keeping it read-only, with a case in `server/sops.test.ts`. Then add the rule to
 the shared AGENTS.md text so new projects carry it.
+
+## Automating the Chrome Web Store upload
+
+Reference copy: `Notepin/scripts/publish-extension.mjs` and `PageFanInviter/scripts/publish-extension.mjs`
+(Chrome Web Store API v2; the v1 API is retired).
+
+1. Copy the script, then change the manifest path and the zip name it looks for in `releases/`.
+2. Add `"publish:extension": "node scripts/publish-extension.mjs"` to `package.json`, and `.env.cws` to
+   `.gitignore`.
+3. Credentials, in `.env.cws` or the environment, never in git: `CWS_PUBLISHER_ID`, `CWS_CLIENT_ID`,
+   `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` are the same for every extension on the account.
+   `CWS_EXTENSION_ID` is per extension: the last part of its store URL.
+4. `npm run publish:extension` checks only (credentials, store state, version, zip). Add `-- --upload`
+   to upload as a draft, or `-- --submit` to upload and submit for review. Nothing prints a secret.
+5. The script refuses a version that is not newer than the published one, and refuses while a review
+   is pending. Pack first (`npm run store:zip` in Page Fan Inviter), and bump the version before the
+   next pack.
+6. The first package of a brand-new item must be uploaded in the dashboard. If the refresh token is
+   revoked, Notepin's `npm run publish:authorize` mints a new one.
+7. With a GitHub remote, Notepin's `.github/workflows/extension-publish.yml` runs the same script in
+   CI; the five names above are the repository secrets.

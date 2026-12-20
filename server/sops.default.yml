@@ -173,3 +173,19 @@ sops:
     checks:
       - file_exists: DESIGN.md
         fail: Has a user interface but no DESIGN.md
+
+  - id: store-publish
+    title: Chrome Web Store publish script
+    short: Store upload
+    summary: A Chrome extension uploads and submits to the Chrome Web Store from one command, with credentials kept out of git.
+    why: Uploading by hand in the dashboard is slow and easy to get wrong, and a package the store has already seen is refused. One script checks the version, uploads, waits for processing and submits.
+    how: 'scripts/publish-extension.mjs exists (Chrome Web Store API v2, run as npm run publish:extension, then with --upload, then with --submit) and .env.cws is git-ignored.'
+    fix: 'Copy scripts/publish-extension.mjs from Notepin or Page Fan Inviter and change the manifest path and zip name. Add a publish:extension script to package.json and .env.cws to .gitignore. Put CWS_PUBLISHER_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN (shared by the account) and CWS_EXTENSION_ID (from the store URL) in .env.cws. Check, then --upload, then --submit. Full steps: docs/SOPS.md.'
+    applies_when: [{ file_exists: public/manifest.json }, { file_exists: apps/extension/manifest.json }]
+    pass: Publish script present, credentials ignored
+    checks:
+      - file_exists: scripts/publish-extension.mjs
+        fail: No scripts/publish-extension.mjs, so releases are uploaded by hand
+      - file_contains: .gitignore
+        pattern: \.env\.cws
+        fail: .env.cws is not git-ignored, so store credentials could be committed
