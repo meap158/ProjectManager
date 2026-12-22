@@ -47,6 +47,7 @@ import type {
   OrchestratorGoalView,
 } from '../../shared/orchestrator.js';
 import { chatScreenFailure, effectiveChatModels } from './failoverGate.js';
+import { buildChatHandoff } from './handoffDigest.js';
 import type { OrchestratorToolHost } from '../boardMcp.js';
 import { cardContext } from './situation.js';
 import { planOrchestration } from './planner.js';
@@ -753,6 +754,20 @@ export class OrchestratorChat implements OrchestratorToolHost {
     return unheld ?? chain[0] ?? null;
   }
 
+  /**
+   * The recent conversation of a chat that is about to be replaced, as text for the new one, so a
+   * switch to a backup model keeps the thread. Empty when it cannot be read.
+   */
+  private async handoffFor(sessionId: number, from: OrchestratorModelTarget): Promise<string> {
+    try {
+      const { items } = await readSessionTranscript(this.supervisor, sessionId);
+      const digest = buildChatHandoff(items, { from: this.targetLabel(from) });
+      return digest ? `\n\n${digest}` : '';
+    } catch {
+      return '';
+    }
+  }
+
   private async openOnce(
     id: string,
     providerId?: string,
@@ -879,6 +894,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
         if (currentInstance.autoReturnToPrimary !== false && primary) {
           this.chatReturnTarget.set(id, primary);
         }
+        const carried = await this.handoffFor(live.id, currentTarget);
         await this.supervisor.stopSession(live.id);
         this.record(
           id,
@@ -888,7 +904,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
         return this.openOnce(
           id,
           backup.providerId,
-          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}`,
+          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}${carried}`,
           backup,
         );
       }
@@ -915,6 +931,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
       );
       if (available.has(returnTarget.providerId)) {
         this.chatReturnTarget.delete(id);
+        const carried = await this.handoffFor(live.id, currentTarget);
         await this.supervisor.stopSession(live.id);
         this.record(
           id,
@@ -924,7 +941,7 @@ export class OrchestratorChat implements OrchestratorToolHost {
         return this.openOnce(
           id,
           returnTarget.providerId,
-          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}`,
+          `${openingLine(currentInstance)}\n\n${prompt(currentInstance)}${carried}`,
           returnTarget,
         );
       }
