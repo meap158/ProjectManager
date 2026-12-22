@@ -297,7 +297,7 @@ export const ORCHESTRATOR_TOOLS = [
   {
     name: 'dispatch_worker',
     description:
-      'Start a one-time agent worker on a card. It gets the card, its board context and your instructions, works in the project folder, and its commits move the card. Respects your worker limits; finished runs wait for the user to review.',
+      'Prefer start_session or assign_card: sessions survive restarts, keep their context and can be messaged. Use this only for a one-off job that needs no follow-up. Starts a one-time agent worker on a card. It gets the card, its board context and your instructions, works in the project folder, and its commits move the card. Respects your worker limits; finished runs wait for the user to review.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3665,7 +3665,7 @@ ${projects.map(project).join('\n') || '- (none)'}
 - \`list_cards\`, \`get_card\`: read the board; get_card shows a card's workers, recent runs and agent activity.
 - \`update_card\`: move a card and/or append a note (evidence, blocker, question).
 - \`create_card\`: split work or record follow-ups.
-- \`dispatch_worker\`: start a one-time agent worker on a card, with your instructions. Supply a unique requestId for each new dispatch; reuse it with identical arguments after a lost response to recover the original run. A pending replay means wait; it is not permission to launch another worker.
+- \`dispatch_worker\`: start a one-time agent run on a card, with your instructions. Prefer \`start_session\` or \`assign_card\`: sessions survive server restarts and keep their context, while a run is lost when the server restarts. Use a run only for a one-off job that needs no follow-up. Supply a unique requestId for each new dispatch; reuse it with identical arguments after a lost response to recover the original run. A pending replay means wait; it is not permission to launch another worker.
 - \`worker_output\`: what a worker session or run shows now.
 - \`message_worker\`: message an idle worker session (e.g. ask for a status update).
 - \`read_image\`: look at a card's attached image (index from get_card).

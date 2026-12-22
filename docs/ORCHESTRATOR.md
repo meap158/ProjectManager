@@ -107,7 +107,7 @@ are limited to the orchestrator's projects at call time:
   linked by its `issueUrl` (one card per issue). Commenting, closing or merging goes through `git` (gh),
   which needs Git on its own. CLI sessions and runs get the same three read tools for their own project
   in the board tools (`server/githubWork.ts`).
-- `dispatch_worker`: a one-time run on a card, with the card's situation context plus the
+- `dispatch_worker`: a one-time run on a card (the chat is told to prefer `start_session` or `assign_card`: a third of past run failures were server restarts, which a session survives), with the card's situation context plus the
   chat's instructions. Refused at the orchestrator's total or per-project worker limit, on a card that
   already has a live worker, or with a provider the orchestrator doesn't use.
 - `worker_output`: a worker session's screen or a run's output tail.
