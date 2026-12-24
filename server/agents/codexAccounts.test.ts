@@ -315,6 +315,33 @@ describe('CodexAccounts (PM-164)', () => {
     expect(existsSync(path.join(accounts.profile(first).home, 'auth.json'))).toBe(true);
   });
 
+  it('removes old half-written copies in saved logins and nothing else', () => {
+    const accounts = new CodexAccounts(tmpDir, db);
+    const saved = accounts.importAccount('A', JSON.stringify({ access_token: 't-A' }));
+    const home = accounts.profile(saved.accounts[0]!.id).home;
+    const dir = path.join(home, 'sessions', '2026', '12');
+    mkdirSync(dir, { recursive: true });
+    const uuid = '3f0c2a54-9b1e-4d7a-8c55-0a1b2c3d4e5f';
+    const name = `rollout-2026-12-01T00-00-00-${uuid}.jsonl`;
+    const old = path.join(dir, `${name}.${uuid}.tmp`);
+    const fresh = path.join(dir, `${name}.${uuid.replace('3f0c', '4a0c')}.tmp`);
+    const rollout = path.join(dir, name);
+    const other = path.join(dir, 'notes.tmp');
+    for (const file of [old, fresh, rollout, other]) writeFileSync(file, 'x'.repeat(10));
+    const longAgo = Date.now() / 1000 - 3 * 3600;
+    for (const file of [old, rollout, other]) utimesSync(file, longAgo, longAgo);
+    // The regular CLI home is never swept.
+    const outside = path.join(defaultCodexHome, 'sessions', `${name}.${uuid}.tmp`);
+    mkdirSync(path.dirname(outside), { recursive: true });
+    writeFileSync(outside, 'x');
+    utimesSync(outside, longAgo, longAgo);
+
+    const result = accounts.pruneOrphanTempCopies();
+    expect(result).toEqual({ removed: 1, bytes: 10 });
+    expect(existsSync(old)).toBe(false);
+    for (const file of [fresh, rollout, other, outside]) expect(existsSync(file)).toBe(true);
+  });
+
   describe('pruneConversationCopies', () => {
     const id = '019ef8dc-a4c1-7ae2-841a-e0f17c1e9b30';
     const hourAhead = () => Date.now() + 60 * 60_000;

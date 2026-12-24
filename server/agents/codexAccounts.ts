@@ -957,6 +957,42 @@ export class CodexAccounts {
     return { removed, bytes };
   }
 
+  /**
+   * Removes half-written copies (`<rollout>.<uuid>.tmp`) that a killed server left in the saved
+   * logins. A copy that finishes is renamed and one that fails removes its temporary file, so only
+   * a process that was ended mid-copy leaves one; each can be gigabytes. Only files inside a saved
+   * login's `sessions` folder with that exact name shape are touched, never the regular CLI home,
+   * and not one written to in the last hour (a copy in progress).
+   */
+  pruneOrphanTempCopies(now = Date.now()): { removed: number; bytes: number } {
+    const result = { removed: 0, bytes: 0 };
+    const orphan = /^rollout-.+\.jsonl\.[0-9a-f]{8}-[0-9a-f-]{27}\.tmp$/i;
+    for (const account of this.readRegistry().accounts) {
+      const root = path.join(this.home(account.id), 'sessions');
+      if (!existsSync(root)) continue;
+      let names: string[];
+      try {
+        names = readdirSync(root, { recursive: true }).map(String);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (!orphan.test(path.basename(name))) continue;
+        const file = path.join(root, name);
+        try {
+          const stat = statSync(file);
+          if (!stat.isFile() || now - stat.mtimeMs < 60 * 60_000) continue;
+          rmSync(file, { force: true });
+          result.removed += 1;
+          result.bytes += stat.size;
+        } catch {
+          // Gone, busy or unreadable: the next pass tries again.
+        }
+      }
+    }
+    return result;
+  }
+
   /** Carry only Codex's explicit trust for this exact directory into a managed profile. */
   carryFolderTrust(fromHome: string, toHome: string, cwd: string): void {
     if (

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import inspector from 'node:inspector';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { recentRequests, traceRequests } from './activityTrail.js';
 import path from 'node:path';
@@ -14,10 +15,10 @@ import { ALREADY_RUNNING_MARKER, claimInstance, isAlive, releaseInstance } from 
 import { LAN_HEADER, LanAccess, REMOTE_HEADER } from './lan.js';
 import { LanBundle, viteBuilder } from './lanBundle.js';
 import { handlePreviewUpgrade, previewHostPort, proxyPreviewHost } from './previewHost.js';
-import { RemoteAccess, viaCloudflare } from './remote.js';
 import { LAN_PREVIEW_PORTS } from './lanPreview.js';
 import { PreviewOrigins } from './previewOrigin.js';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { RemoteAccess, viaCloudflare } from './remote.js';
+import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 
 /** scripts/launch.mjs watches for this line to retry on the next port. Keep in sync with it. */
 const PORT_IN_USE_MARKER = '[server] EADDRINUSE';
@@ -255,6 +256,19 @@ async function main() {
   // when and for how long, so a "the app hangs" report can be matched against what ran then.
   const loopDelay = monitorEventLoopDelay({ resolution: 20 });
   loopDelay.enable();
+  // TEMP PM-1085 diagnosis: a sampling CPU profile runs all the time, and the one covering a
+  // long block is saved under data/scratch. Removed once the remaining stall source is named.
+  const profiler = new inspector.Session();
+  profiler.connect();
+  profiler.post('Profiler.enable');
+  profiler.post('Profiler.setSamplingInterval', { interval: 10_000 });
+  profiler.post('Profiler.start');
+  const profileStop = () =>
+    new Promise<inspector.Profiler.StopReturnType>((resolve, reject) =>
+      profiler.post('Profiler.stop', (error, profile) =>
+        error ? reject(error) : resolve(profile),
+      ),
+    );
   setInterval(() => {
     const worstMs = Math.round(loopDelay.max / 1e6);
     loopDelay.reset();
@@ -267,6 +281,32 @@ async function main() {
           (scanning.length ? `; scanning projects ${scanning.join(',')}` : '') +
           (around.length ? `; requests around it: ${around.join(' | ')}` : ''),
       );
+      if (worstMs >= 1500) {
+        void (async () => {
+          try {
+            const { profile } = await profileStop();
+            const file = path.join(
+              config.dataDir,
+              'scratch',
+              `loop-block-${Date.now()}.cpuprofile`,
+            );
+            mkdirSync(path.dirname(file), { recursive: true });
+            appendFileSync(file, JSON.stringify(profile));
+            console.warn(`[perf] saved the loop-block profile to ${file}`);
+            // Keep only the newest few: 9,269 of them once filled the data drive (PM-1593).
+            const dir = path.dirname(file);
+            const reports = readdirSync(dir)
+              .filter((name) => /^loop-block-\d+\.cpuprofile$/.test(name))
+              .sort();
+            for (const name of reports.slice(0, Math.max(0, reports.length - 20)))
+              rmSync(path.join(dir, name), { force: true });
+          } catch {
+            // Diagnosis only; the monitor itself must never break the app.
+          } finally {
+            profiler.post('Profiler.start');
+          }
+        })();
+      }
     }
   }, 5000).unref();
 

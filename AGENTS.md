@@ -189,6 +189,12 @@ anything.
 
 ## Gotchas
 
+- PM-1593: a server killed mid-copy (a restart while a Codex account switch copies a rollout) leaves
+  `<rollout>.jsonl.<uuid>.tmp` files, each up to gigabytes, inside saved logins. `pruneOrphanTempCopies`
+  (`codexAccounts.ts`) removes those older than an hour, at startup and hourly, only inside saved
+  logins' `sessions` folders. It never touches chats or rollout copies; those go only on the owner's OK.
+  The loop-block profiler (`server/index.ts`) keeps the newest 20 reports.
+
 - PM-1423: Codex account switches can carry explicit trust for the exact working folder
   into a managed profile. Preserve existing destination decisions and leave the regular CLI home alone.
 

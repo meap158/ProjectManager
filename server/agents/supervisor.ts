@@ -645,6 +645,21 @@ export class AgentSupervisor {
       });
     }, 2000);
     this.managedTimer.unref();
+    // Half-written Codex copies left by a killed server take gigabytes; sweep them now and hourly.
+    const sweepTemps = () => {
+      if (this.closed || !this.codexAccounts) return;
+      try {
+        const result = this.codexAccounts.pruneOrphanTempCopies();
+        if (result.removed)
+          console.log(
+            `[agents] codex: removed ${result.removed} orphan temporary copies (${Math.round(result.bytes / 1e6)} MB)`,
+          );
+      } catch (error) {
+        console.warn('[agents] codex temp cleanup:', (error as Error).message);
+      }
+    };
+    setTimeout(sweepTemps, 120_000).unref();
+    setInterval(sweepTemps, 60 * 60_000).unref();
   }
 
   refreshCodexAccountsUsage(accountId?: string): Promise<CodexAccountsState> {
