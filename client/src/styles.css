@@ -5628,6 +5628,16 @@ body.is-reordering-rows {
   }
   .workspace .pane-head .pane-identity {
     overflow: hidden;
+    row-gap: 0;
+  }
+  /* Tighter chips so the project and its first card share one line: the leading dot and a
+     slimmer unlink button save the width a third header row used to cost. */
+  .workspace .pane-head .pane-card-chip > span[aria-hidden='true'] {
+    display: none;
+  }
+  .workspace .pane-head .pane-meta .pane-card-chip .icon-btn-sm {
+    width: 20px;
+    min-width: 20px;
   }
   .workspace .pane-head .pane-meta > a.truncate {
     max-width: 100%;
