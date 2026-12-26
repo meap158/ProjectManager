@@ -2511,6 +2511,10 @@ export class AgentSupervisor {
         }).catch((error: unknown) => {
           this.switchingCodexSession.delete(row.id);
           const message = error instanceof Error ? error.message : 'Account switch failed';
+          // A full disk is not fixed by trying again on the next tick: each try copies gigabytes,
+          // fills the drive and removes the copy, over and over. Stop for this login until the
+          // owner frees space and restarts or switches the session (PM-1593).
+          if (message.startsWith('The disk is full')) this.codexSwitchRefused.set(row.id, activeKey);
           console.error('[agents] deferred Codex account catch-up:', message);
         });
       }
