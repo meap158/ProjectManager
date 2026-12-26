@@ -5620,6 +5620,17 @@ body.is-reordering-rows {
     gap: 4px;
     font-size: 11px;
     line-height: 20px;
+    /* Several owned cards (PM-1088) wrap onto a second line inside the title column instead of
+       running under the Chat/CLI switch and the buttons. Each chip stays whole (flex: none). */
+    flex-wrap: wrap;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .workspace .pane-head .pane-identity {
+    overflow: hidden;
+  }
+  .workspace .pane-head .pane-meta > a.truncate {
+    max-width: 100%;
   }
   .workspace .pane-identity > .inline-rename {
     font-size: 12px;
