@@ -366,6 +366,8 @@ export interface ChatItem {
   summary?: string;
   input?: string;
   isError?: boolean;
+  /** A pasted or attached picture as a data URL, when small enough to carry (the text stays "[image]"). */
+  image?: string;
   at: string | null;
 }
 

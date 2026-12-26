@@ -1041,3 +1041,15 @@
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* A picture sent in the chat shows inline, never wider than its bubble. */
+.chat-image {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.chat-image + * {
+  margin-top: 6px;
+}

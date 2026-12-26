@@ -291,7 +291,12 @@ const Message = memo(function Message({ item }: { item: ChatItem }) {
     );
   return (
     <div className={`chat-msg is-${item.kind}`}>
-      <div className="chat-bubble">{renderText(item.text ?? '')}</div>
+      <div className="chat-bubble">
+        {item.image && (
+          <img className="chat-image" src={item.image} alt="Attached image" loading="lazy" />
+        )}
+        {item.image && item.text?.trim() === '[image]' ? null : renderText(item.text ?? '')}
+      </div>
     </div>
   );
 });

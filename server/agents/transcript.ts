@@ -203,11 +203,28 @@ export function parseClaudeLine(line: string, sidechain = false): ChatItem[] {
         at,
       });
     } else if (part.type === 'image') {
-      items.push({ id, kind: o.type === 'user' ? 'user' : 'assistant', text: '[image]', at });
+      const src = part.source as { type?: string; media_type?: string; data?: string } | undefined;
+      const image =
+        src?.type === 'base64' &&
+        typeof src.data === 'string' &&
+        /^image\/(png|jpe?g|gif|webp)$/.test(src.media_type ?? '') &&
+        src.data.length <= MAX_INLINE_IMAGE
+          ? `data:${src.media_type};base64,${src.data}`
+          : undefined;
+      items.push({
+        id,
+        kind: o.type === 'user' ? 'user' : 'assistant',
+        text: '[image]',
+        ...(image ? { image } : {}),
+        at,
+      });
     }
   });
   return items;
 }
+
+/** Largest picture (base64 characters) carried inside a chat item; bigger ones stay "[image]". */
+const MAX_INLINE_IMAGE = 1_500_000;
 
 /** One Codex rollout line → chat items. */
 export function parseCodexLine(line: string): ChatItem[] {
