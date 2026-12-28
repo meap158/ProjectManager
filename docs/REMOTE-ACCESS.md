@@ -19,7 +19,7 @@ Every request, every time, must pass all four:
 4. **Authenticator code**: a 6-digit one-time code (RFC 6238, Google Authenticator and similar)
    that issues a session cookie (`__Host-` prefix, Secure, HttpOnly, SameSite=Strict, 12 hours,
    sliding). The cookie only works for the email that earned it. Codes work once, even across
-   restarts. Five wrong codes lock that email out for 10 minutes (20 in total locks everyone).
+   restarts. Five wrong codes lock that email out for 10 minutes, then 20, 40 and so on up to a day (kept over restarts, cleared by a right code); 20 in total locks everyone. Requests that arrive together are counted after their bodies are read, so a burst gets five tries, not as many as it can send.
 
 Settings, enrolment and the authenticator secret are only answered on this computer. Requests
 that arrive through the tunnel are refused those routes.

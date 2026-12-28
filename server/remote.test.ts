@@ -220,6 +220,77 @@ describe('remote access gate', () => {
     expect((await t.form(t.codeAt(1))).status).toBe(429);
   });
 
+  // Headers go out at once and the body is held back, so every request reaches the gate before
+  // any of them has been counted (PM-1593 notes: the lock was checked before the body arrived).
+  const heldForms = async (t: Awaited<ReturnType<typeof setup>>, codes: string[]) => {
+    const replies = codes.map(
+      (code) =>
+        new Promise<Reply>((resolve, reject) => {
+          const req = request(
+            {
+              host: '127.0.0.1',
+              port: t.port,
+              method: 'POST',
+              path: '/__pm/code',
+              headers: { ...t.headers(), 'content-type': 'application/x-www-form-urlencoded' },
+              agent: false,
+            },
+            (res) => {
+              let text = '';
+              res.setEncoding('utf8');
+              res.on('data', (chunk: string) => (text += chunk));
+              res.on('end', () =>
+                resolve({ status: res.statusCode!, headers: res.headers, body: text }),
+              );
+            },
+          );
+          req.on('error', reject);
+          req.flushHeaders();
+          setTimeout(() => req.end(new URLSearchParams({ code, next: '/' }).toString()), 400);
+        }),
+    );
+    return Promise.all(replies);
+  };
+
+  it('counts guesses whose headers arrive together: five tries, not thirty', async () => {
+    const t = await setup();
+    const replies = await heldForms(
+      t,
+      Array.from({ length: 30 }, () => '000000'),
+    );
+    expect(replies.filter((r) => r.status === 401)).toHaveLength(5);
+    expect(replies.filter((r) => r.status === 429)).toHaveLength(25);
+  });
+
+  it('signs in once when one valid code arrives twice together', async () => {
+    const t = await setup();
+    const code = t.codeAt(0);
+    const replies = await heldForms(t, [code, code]);
+    expect(replies.map((r) => r.status).sort()).toEqual([303, 401]);
+    // The sign-in that won is kept, not overwritten by the other request's older settings.
+    expect(t.remote.status().sessions).toHaveLength(1);
+  });
+
+  it('locks for twice as long each time five wrong codes are used, until a right code', async () => {
+    const t = await setup();
+    const wrong = async () => {
+      for (let i = 0; i < 5; i++) await t.form('000000');
+    };
+    await wrong();
+    expect((await t.form('000000')).status).toBe(429);
+    t.advance(10 * 60_000 + 1000); // First lock (10 minutes) over.
+    expect((await t.form('000000')).status).toBe(401);
+    for (let i = 0; i < 4; i++) await t.form('000000');
+    t.advance(11 * 60_000); // The second lock is 20 minutes.
+    expect((await t.form(t.codeAt(0))).status).toBe(429);
+    t.advance(10 * 60_000);
+    expect((await t.form(t.codeAt(0))).status).toBe(303);
+    // A right code clears the history: the next lock is 10 minutes again.
+    await wrong();
+    t.advance(10 * 60_000 + 1000);
+    expect((await t.form(t.codeAt(1))).status).not.toBe(429);
+  });
+
   it('ties the session to the Access identity that earned it', async () => {
     const t = await setup([owner, 'second@example.com']);
     const cookie = await t.signedIn();

@@ -39,6 +39,8 @@ const MAX_SESSIONS = 10;
 const FAIL_WINDOW_MS = 10 * 60_000;
 const MAX_FAILS_PER_EMAIL = 5;
 const MAX_FAILS_TOTAL = 20;
+const MAX_LOCK_MS = 24 * 60 * 60_000;
+const GUESS_KEY = 'remote.guesses';
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PORT_RETRIES = 6;
@@ -309,8 +311,21 @@ export class RemoteAccess {
     if (mine && now - mine.since > FAIL_WINDOW_MS) this.fails.delete(email);
     return (
       this.totalFails.count >= MAX_FAILS_TOTAL ||
-      (this.fails.get(email)?.count ?? 0) >= MAX_FAILS_PER_EMAIL
+      (this.fails.get(email)?.count ?? 0) >= MAX_FAILS_PER_EMAIL ||
+      (this.guessState()[email]?.until ?? 0) > now
     );
+  }
+
+  /** Escalating locks per email, kept over restarts (a restart must not reset the guesses). */
+  private guessState(): Record<string, { strikes: number; until: number }> {
+    return getSetting<Record<string, { strikes: number; until: number }>>(this.db, GUESS_KEY) ?? {};
+  }
+
+  private clearGuesses(email: string): void {
+    const all = this.guessState();
+    if (!all[email]) return;
+    delete all[email];
+    setSetting(this.db, GUESS_KEY, all);
   }
 
   private recordFailure(email: string): void {
@@ -318,6 +333,15 @@ export class RemoteAccess {
     mine.count++;
     this.fails.set(email, mine);
     this.totalFails.count++;
+    if (mine.count < MAX_FAILS_PER_EMAIL) return;
+    // A full set of wrong codes: lock for longer each time (10 min, 20, 40... up to a day), so
+    // five tries every few minutes cannot go on for ever.
+    const all = this.guessState();
+    const strikes = (all[email]?.strikes ?? 0) + 1;
+    const wait = Math.min(MAX_LOCK_MS, FAIL_WINDOW_MS * 2 ** (strikes - 1));
+    all[email] = { strikes, until: this.now() + wait };
+    setSetting(this.db, GUESS_KEY, all);
+    this.fails.delete(email);
   }
 
   private async readForm(req: IncomingMessage): Promise<URLSearchParams> {
@@ -371,19 +395,30 @@ export class RemoteAccess {
     const url = new URL(req.url ?? '/', 'http://remote');
 
     if (url.pathname === TOTP_PATH && req.method === 'POST') {
-      if (this.lockedOut(identity.email)) {
-        return this.deny(res, 429, 'Too many wrong codes; try again later', {
-          'retry-after': '600',
-        });
-      }
+      const tooMany = () =>
+        this.deny(res, 429, 'Too many wrong codes; try again later', { 'retry-after': '600' });
+      if (this.lockedOut(identity.email)) return tooMany();
       const form = await this.readForm(req);
+      // Requests whose headers arrive together all passed the check above before any failure was
+      // counted, and `s` is older than this await. From here to the save nothing is awaited:
+      // check the lock again and use the settings as they are now, so a code that another request
+      // just used is dead and its sign-in is not overwritten.
+      if (this.lockedOut(identity.email)) return tooMany();
+      const fresh = this.settings();
+      if (!fresh.enabled || !fresh.totp.secret) return this.deny(res, 503, 'Remote access is off');
       const next = form.get('next') ?? '/';
       const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/';
-      const step = verifyTotp(s.totp.secret!, form.get('code') ?? '', this.now(), s.totp.lastStep);
+      const step = verifyTotp(
+        fresh.totp.secret,
+        form.get('code') ?? '',
+        this.now(),
+        fresh.totp.lastStep,
+      );
       if (step === null) {
         this.recordFailure(identity.email);
         return this.page(res, 401, 'That code did not match.', safeNext);
       }
+      this.clearGuesses(identity.email);
       const sessionToken = randomBytes(32).toString('base64url');
       const stamp = new Date(this.now()).toISOString();
       const session: StoredSession = {
@@ -396,10 +431,10 @@ export class RemoteAccess {
       };
       // Persisting lastStep keeps a used code dead across restarts.
       this.save({
-        ...s,
-        totp: { ...s.totp, lastStep: step },
+        ...fresh,
+        totp: { ...fresh.totp, lastStep: step },
         sessions: [
-          ...s.sessions.filter((x) => Date.parse(x.expiresAt) > this.now()),
+          ...fresh.sessions.filter((x) => Date.parse(x.expiresAt) > this.now()),
           session,
         ].slice(-MAX_SESSIONS),
       });

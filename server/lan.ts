@@ -391,24 +391,30 @@ export class LanAccess {
     }
 
     if (url.pathname === PAIR_PATH && req.method === 'POST') {
-      const record = this.failures.get(client);
-      if (record && Date.now() - record.since > FAILURE_WINDOW_MS) this.failures.delete(client);
-      if ((this.failures.get(client)?.count ?? 0) >= MAX_FAILURES) {
+      // Requests whose headers arrive together all passed a check made before the body, so it is
+      // made again once the body is in. Nothing is awaited between that and the save.
+      const tooMany = (): boolean => {
+        const record = this.failures.get(client);
+        if (record && Date.now() - record.since > FAILURE_WINDOW_MS) this.failures.delete(client);
+        if ((this.failures.get(client)?.count ?? 0) < MAX_FAILURES) return false;
         res
           .writeHead(429, { ...HARDENING, 'content-type': 'text/plain', 'retry-after': '600' })
           .end('Too many wrong codes; try again later');
-        return;
-      }
+        return true;
+      };
+      if (tooMany()) return;
       const form = await this.readForm(req);
+      if (tooMany()) return;
       const next = form.get('next') ?? '/';
       const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/';
-      const pairing = this.code();
-      if (normaliseCode(form.get('code') ?? '') !== pairing.code) {
+      // A guess never makes a code: with none showing (Settings closed, or it expired), it is wrong.
+      const live = this.pairing && Date.now() <= this.pairing.expiresAt ? this.pairing : null;
+      if (!live || normaliseCode(form.get('code') ?? '') !== live.code) {
         const r = this.failures.get(client) ?? { count: 0, since: Date.now() };
         r.count++;
         this.failures.set(client, r);
         // Too many wrong tries on this code: retire it (a fresh one shows in Settings).
-        if (++pairing.failures >= CODE_MAX_FAILURES) this.pairing = null;
+        if (live && ++live.failures >= CODE_MAX_FAILURES) this.pairing = null;
         this.page(res, 401, 'That code didn’t match. Check Settings on the computer.', safeNext);
         return;
       }
