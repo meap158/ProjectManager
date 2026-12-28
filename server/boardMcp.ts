@@ -13,6 +13,7 @@ import { cardAttachmentsDir, listAttachments } from './attachments.js';
 import { recordEvent } from './agents/turnState.js';
 import { type SopStore, sopReport } from './sops.js';
 import { ClaudeAccounts } from './agents/codexAccounts.js';
+import type { PeerToolHost } from './agents/peerMessages.js';
 
 type Owner = { kind: 'session' | 'run'; id: number; logPath: string };
 const tokenKey = (token: string) => `board-mcp:${createHash('sha256').update(token).digest('hex')}`;
@@ -74,6 +75,32 @@ export const BOARD_TOOLS = [
         text: { type: 'string', minLength: 1, maxLength: 2000 },
       },
       required: ['kind', 'text'],
+    },
+  },
+  {
+    name: 'list_sessions',
+    description:
+      'List interactive sessions across all projects and providers (Claude, Codex, Grok, Antigravity, OpenCode) so you can coordinate across sessions and models. Defaults to running sessions.',
+    inputSchema: {
+      ...object,
+      properties: {
+        all: { type: 'boolean', description: 'Include stopped sessions.' },
+        projectId: { type: 'integer', minimum: 1 },
+      },
+    },
+  },
+  {
+    name: 'message_session',
+    description:
+      'Send a message to another interactive session across any project or provider (Claude, Codex, Grok, Antigravity, OpenCode). Delivered right away when idle, otherwise queued until it is idle.',
+    inputSchema: {
+      ...object,
+      properties: {
+        sessionId: { type: 'integer', minimum: 1 },
+        text: { type: 'string', minLength: 1, maxLength: 2000 },
+        queue: { type: 'boolean' },
+      },
+      required: ['sessionId', 'text'],
     },
   },
   {
@@ -430,6 +457,7 @@ export function registerBoardMcp(
   attachmentsRoot: string,
   orchestratorTools?: OrchestratorToolHost,
   sops?: SopStore,
+  peerTools?: PeerToolHost,
 ): void {
   app.post('/board-mcp', async (c) => {
     const token = c.req.header('authorization')?.replace(/^Bearer /, '') ?? '';
@@ -507,6 +535,17 @@ export function registerBoardMcp(
         if (!send) throw new Error('Messaging the orchestrator is not available here');
         const value = send.call(orchestratorTools, owner.id, call.arguments);
         return reply({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+      }
+      // Cross-session peer discovery and messaging across all projects and providers.
+      if (call.name === 'list_sessions' || call.name === 'message_session') {
+        if (owner.kind !== 'session')
+          throw new Error('Peer session messaging is only available to interactive sessions');
+        if (!peerTools) throw new Error('Peer session messaging is not available here');
+        const value =
+          call.name === 'list_sessions'
+            ? peerTools.listSessions(owner.id, call.arguments)
+            : peerTools.sendMessage(owner.id, call.arguments);
+        return reply({ content: [{ type: 'text', text: JSON.stringify(value, null, 1) }] });
       }
       // SOPs (PM-316): this session's own project only; needs no card.
       if (call.name === 'sop_check') {

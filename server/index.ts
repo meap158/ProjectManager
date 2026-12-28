@@ -124,6 +124,7 @@ async function main() {
   api.orchestrator.start();
   api.autoCheck.start();
   api.workerMessenger.start();
+  api.peerMessenger.start();
   api.goalVerifier.start();
   api.cardLinkWriteBack.start();
 
@@ -232,6 +233,7 @@ async function main() {
       try {
         api.autoCheck.stop();
         api.workerMessenger.stop();
+        api.peerMessenger.stop();
         api.goalVerifier.stop();
         await api.cardLinkWriteBack.stop();
         await api.orchestrator.stop();

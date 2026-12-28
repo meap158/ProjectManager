@@ -57,6 +57,7 @@ import * as store from './store.js';
 import { AgentError, AgentSupervisor } from './agents/supervisor.js';
 import { registerAgentRoutes } from './agents/routes.js';
 import { registerBoardMcp } from './boardMcp.js';
+import { PeerMessenger } from './agents/peerMessages.js';
 import {
   parsePullRequestNumber,
   pullRequestAction,
@@ -190,6 +191,7 @@ export type AppWithAgents = Hono & {
   orchestrator: OrchestratorService;
   autoCheck: AutoCheck;
   workerMessenger: WorkerMessenger;
+  peerMessenger: PeerMessenger;
   goalVerifier: { start(): void; stop(): void };
 };
 
@@ -530,10 +532,17 @@ export function createApp(
     record: (orchestratorId, action, message, cardId) =>
       orchestrator.record({ orchestratorId, action, message, ...(cardId ? { cardId } : {}) }),
   });
+  // Cross-session messaging across all projects and providers (Claude, Codex, Grok, Antigravity, OpenCode).
+  const peerMessenger = new PeerMessenger({
+    db,
+    listAllSessions: () => supervisor.listAllSessions(),
+    getSession: (id) => supervisor.getSession(id),
+    send: (id, text) => supervisor.sendInput(id, `\x1b[200~${text}\x1b[201~\r`, false),
+  });
   registerOrchestratorRoutes(app, orchestrator, orchestratorChat);
   registerAttachmentRoutes(app, db, attachmentsRoot);
   registerSessionImageRoutes(app, db, attachmentsRoot);
-  registerBoardMcp(app, db, attachmentsRoot, orchestratorChat, sopStore);
+  registerBoardMcp(app, db, attachmentsRoot, orchestratorChat, sopStore, peerMessenger);
 
   // ---- Projects -------------------------------------------------------------------------------
 
@@ -1247,6 +1256,7 @@ export function createApp(
     orchestrator,
     autoCheck,
     workerMessenger,
+    peerMessenger,
     goalVerifier,
   });
 }
