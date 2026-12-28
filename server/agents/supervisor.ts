@@ -1871,10 +1871,10 @@ export class AgentSupervisor {
   ): Promise<AgentSession> {
     const row = this.getSessionRow(id);
     if (!row) throw new AgentError(404, 'Session not found');
-    this.pinCodexForRestart(row);
     const pending = this.restarting.get(id);
     if (pending && pending.phase !== 'failed')
       throw new AgentError(409, 'Restart already in progress');
+    this.pinCodexForRestart(row);
     const state = {
       phase: 'stopping' as 'stopping' | 'starting' | 'restoring' | 'failed',
       since: Date.now(),
@@ -2514,7 +2514,8 @@ export class AgentSupervisor {
           // A full disk is not fixed by trying again on the next tick: each try copies gigabytes,
           // fills the drive and removes the copy, over and over. Stop for this login until the
           // owner frees space and restarts or switches the session (PM-1593).
-          if (message.startsWith('The disk is full')) this.codexSwitchRefused.set(row.id, activeKey);
+          if (message.startsWith('The disk is full'))
+            this.codexSwitchRefused.set(row.id, activeKey);
           console.error('[agents] deferred Codex account catch-up:', message);
         });
       }
@@ -2582,6 +2583,8 @@ export class AgentSupervisor {
     const row = this.getSessionRow(id);
     if (!row) throw new AgentError(404, 'Session not found');
     if (this.live.has(`session:${id}`)) throw new AgentError(409, 'Session is already running');
+    if (this.starting.has(`session:${id}`))
+      throw new AgentError(409, 'Session is already starting');
     // Start on an ended Codex session is an explicit retry of its pinned conversation.
     if (row.provider_id === 'codex') this.resumeFailed.delete(this.logPathFor('session', id));
     if (this.restarting.get(id)?.phase === 'failed') this.restarting.delete(id);
@@ -3289,6 +3292,7 @@ export class AgentSupervisor {
           const id = await this.carryCodexConversationAsync(row, fromHome, codexProfile.home);
           if (!id) throw new AgentError(409, 'Cannot move the exact saved Codex conversation.');
           resume = this.saveResume(row.id, [command[0], 'resume', id]);
+          this.scheduleCodexCopyPrune(id, fromHome, codexProfile.home);
         }
       }
       const launch = command;
