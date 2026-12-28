@@ -103,11 +103,38 @@ function siblingScript(name: string): string {
     : file;
 }
 
+/** Write a file atomically only when its contents differ from `desired`. */
+function writeIfChanged(filePath: string, desired: string): void {
+  let current: string | null = null;
+  try {
+    current = readFileSync(filePath, 'utf8');
+  } catch {
+    /* First launch or removed file. */
+  }
+  if (current === desired) return;
+  const dir = path.dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
+  );
+  try {
+    writeFileSync(tmpPath, desired, 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      /* Best-effort cleanup of temp file. */
+    }
+    throw err;
+  }
+}
+
 /** Write Antigravity's add-dir MCP config inside dataDir so tracked repos stay clean. */
 function ensureAntigravityMcpConfig(dataDir: string, args: string[]): string {
   const mcpDir = path.join(dataDir, 'antigravity-mcp');
-  const configDir = path.join(mcpDir, '.agents');
-  const configPath = path.join(configDir, 'mcp_config.json');
+  const configPath = path.join(mcpDir, '.agents', 'mcp_config.json');
   // The server inherits PM_BOARD_TOKEN from agy's process env, so keep secrets out of this file.
   const desired = `${JSON.stringify(
     {
@@ -121,94 +148,62 @@ function ensureAntigravityMcpConfig(dataDir: string, args: string[]): string {
     null,
     2,
   )}\n`;
-  let current: string | null = null;
-  try {
-    current = readFileSync(configPath, 'utf8');
-  } catch {
-    /* First launch or removed config. */
-  }
-  if (current !== desired) {
-    mkdirSync(configDir, { recursive: true });
-    const tmpPath = path.join(
-      configDir,
-      `.mcp_config.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
-    );
-    try {
-      writeFileSync(tmpPath, desired, 'utf8');
-      renameSync(tmpPath, configPath);
-    } catch (err) {
-      try {
-        unlinkSync(tmpPath);
-      } catch {
-        /* Best-effort cleanup of temp file. */
-      }
-      throw err;
-    }
-  }
+  writeIfChanged(configPath, desired);
   return mcpDir;
 }
 
 /**
- * The orchestrator chat folder (`data/orchestrators/<id>`), and nothing above or beside it.
- * Grok's project MCP config has to live in the session's working directory. That folder is ours.
- * A project checkout is not.
+ * Write Grok's per-process `--plugin-dir` MCP plugin inside dataDir so tracked repos,
+ * orchestrator folders, and `~/.grok/config.toml` stay untouched.
  */
-function isOrchestratorChatDir(dataDir: string, cwd: string): boolean {
-  const root = path.resolve(dataDir, 'orchestrators');
-  const rel = path.relative(root, path.resolve(cwd));
-  return (
-    rel.length > 0 &&
-    rel !== '.' &&
-    rel !== '..' &&
-    !path.isAbsolute(rel) &&
-    !rel.startsWith(`..${path.sep}`) &&
-    !rel.includes(path.sep)
+function ensureGrokMcpPlugin(dataDir: string, args: string[]): string {
+  const pluginDir = path.join(dataDir, 'grok-mcp');
+  const manifestPath = path.join(pluginDir, '.grok-plugin', 'plugin.json');
+  const mcpPath = path.join(pluginDir, 'mcp.json');
+  writeIfChanged(
+    manifestPath,
+    `${JSON.stringify(
+      {
+        name: 'projectmanager',
+        version: '1.0.0',
+        description: 'ProjectManager board tools',
+        mcpServers: './mcp.json',
+      },
+      null,
+      2,
+    )}\n`,
   );
+  // The token stays in Grok's process env and is expanded when Grok spawns board-mcp.mjs.
+  writeIfChanged(
+    mcpPath,
+    `${JSON.stringify(
+      {
+        mcpServers: {
+          projectmanager: {
+            command: process.execPath,
+            args,
+            env: { PM_BOARD_TOKEN: '${PM_BOARD_TOKEN}' },
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  return pluginDir;
 }
 
-/** Grok reads `[mcp_servers]` from `<cwd>/.grok/config.toml`. The token stays in the environment. */
-function ensureGrokMcpConfig(chatDir: string, args: string[]): void {
-  const configDir = path.join(chatDir, '.grok');
-  const configPath = path.join(configDir, 'config.toml');
-  const quote = (value: string) => JSON.stringify(value);
-  const desired = [
-    '# ProjectManager board tools for this orchestrator chat.',
-    '[mcp_servers.projectmanager]',
-    `command = ${quote(process.execPath)}`,
-    `args = [${args.map(quote).join(', ')}]`,
-    'env = { PM_BOARD_TOKEN = "${PM_BOARD_TOKEN}" }',
-    'enabled = true',
-    '',
-  ].join('\n');
-  let current: string | null = null;
-  try {
-    current = readFileSync(configPath, 'utf8');
-  } catch {
-    /* First launch or removed config. */
+/** Check whether `command` already passes `--plugin-dir <dir>` (exact match). */
+function hasFlagValue(command: string[], flag: string, value: string): boolean {
+  for (let i = 1; i < command.length - 1; i++) {
+    if (command[i] === flag && command[i + 1] === value) return true;
   }
-  if (current === desired) return;
-  mkdirSync(configDir, { recursive: true });
-  const tmpPath = path.join(
-    configDir,
-    `.config.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
-  );
-  try {
-    writeFileSync(tmpPath, desired, 'utf8');
-    renameSync(tmpPath, configPath);
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      /* Best-effort cleanup of temp file. */
-    }
-    throw err;
-  }
+  return false;
 }
 
 /**
- * Grok has no per-launch MCP flag. Its chat folder (already inside a git checkout) supplies
- * `.grok/config.toml`, and `--trust` lets that server start without a folder-trust question.
- * Any other working directory, including a tracked project, is left unchanged.
+ * Grok loads `--plugin-dir` plugins automatically, trusted for that process only, with the same
+ * qualified tool names (`projectmanager__get_card`, etc.) and without touching any project folder.
  */
 function grokBoardConnection(
   db: Db,
@@ -216,19 +211,19 @@ function grokBoardConnection(
   owner: Owner,
   command: string[],
   env: Record<string, string>,
-  cwd: string | undefined,
 ): { command: string[]; env: Record<string, string> } {
-  if (command[0] !== 'grok' || !cwd || !isOrchestratorChatDir(dataDir, cwd))
-    return { command, env };
+  if (command[0] !== 'grok') return { command, env };
   const secretKey = `board-mcp-owner:${owner.kind}:${owner.id}:${owner.logPath}`;
   let token = getSetting<string>(db, secretKey);
   if (!token) {
     token = issueBoardGrant(db, owner);
     setSetting(db, secretKey, token);
   }
-  ensureGrokMcpConfig(path.resolve(cwd), [siblingScript('board-mcp.mjs'), dataDir]);
+  const pluginDir = ensureGrokMcpPlugin(dataDir, [siblingScript('board-mcp.mjs'), dataDir]);
   return {
-    command: command.includes('--trust') ? command : [command[0]!, '--trust', ...command.slice(1)],
+    command: hasFlagValue(command, '--plugin-dir', pluginDir)
+      ? command
+      : [command[0]!, '--plugin-dir', pluginDir, ...command.slice(1)],
     env: { ...env, PM_BOARD_TOKEN: token },
   };
 }
@@ -241,9 +236,9 @@ export function boardConnection(
   providerId: string,
   command: string[],
   env: Record<string, string>,
-  cwd?: string,
+  _cwd?: string,
 ): { command: string[]; env: Record<string, string> } {
-  if (providerId === 'grok') return grokBoardConnection(db, dataDir, owner, command, env, cwd);
+  if (providerId === 'grok') return grokBoardConnection(db, dataDir, owner, command, env);
   if (
     !['claude', 'codex', 'opencode', 'antigravity'].includes(providerId) ||
     (command[0] !== providerId && (providerId !== 'antigravity' || command[0] !== 'agy'))

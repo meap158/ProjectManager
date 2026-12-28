@@ -109,11 +109,12 @@ describe('card-scoped board MCP', () => {
     expect((await result('create_card', { title: 'Another' })).isError).toBe(true);
   });
 
-  it('gives a Grok orchestrator chat its board server without touching a project folder', () => {
+  it('gives Grok sessions and orchestrator chats board tools via --plugin-dir without touching project folders', () => {
     const { db } = setup();
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pm-board-grok-'));
     const projectDir = mkdtempSync(path.join(os.tmpdir(), 'pm-board-grok-project-'));
     const chatDir = path.join(dataDir, 'orchestrators', '11111111-1111-4111-8111-111111111111');
+    const pluginDir = path.join(dataDir, 'grok-mcp');
     try {
       const project = boardConnection(
         db,
@@ -124,9 +125,30 @@ describe('card-scoped board MCP', () => {
         { KEEP: '1' },
         projectDir,
       );
-      expect(project.command).toEqual(['grok', '--resume', 'abc']);
-      expect(project.env.PM_BOARD_TOKEN).toBeUndefined();
+      expect(project.command).toEqual(['grok', '--plugin-dir', pluginDir, '--resume', 'abc']);
+      expect(project.env.PM_BOARD_TOKEN).toHaveLength(64);
+      expect(project.command.join(' ')).not.toContain(project.env.PM_BOARD_TOKEN!);
       expect(project.env.KEEP).toBe('1');
+      expect(readdirSync(projectDir)).toEqual([]);
+
+      const manifest = JSON.parse(
+        readFileSync(path.join(pluginDir, '.grok-plugin', 'plugin.json'), 'utf8'),
+      ) as { name: string; mcpServers: string };
+      expect(manifest.name).toBe('projectmanager');
+      expect(manifest.mcpServers).toBe('./mcp.json');
+
+      const raw = readFileSync(path.join(pluginDir, 'mcp.json'), 'utf8');
+      expect(raw).toContain('${PM_BOARD_TOKEN}');
+      expect(raw).not.toContain(project.env.PM_BOARD_TOKEN);
+      const parsed = JSON.parse(raw) as {
+        mcpServers: {
+          projectmanager: { command: string; args: string[]; env: { PM_BOARD_TOKEN: string } };
+        };
+      };
+      expect(parsed.mcpServers.projectmanager.command).toBe(process.execPath);
+      expect(parsed.mcpServers.projectmanager.args[0]).toMatch(/board-mcp\.mjs$/);
+      expect(parsed.mcpServers.projectmanager.args[1]).toBe(dataDir);
+      expect(parsed.mcpServers.projectmanager.env.PM_BOARD_TOKEN).toBe('${PM_BOARD_TOKEN}');
 
       const chat = boardConnection(
         db,
@@ -137,38 +159,32 @@ describe('card-scoped board MCP', () => {
         { KEEP: '1' },
         chatDir,
       );
-      expect(chat.command).toEqual(['grok', '--trust', '--resume', 'abc']);
+      expect(chat.command).toEqual(['grok', '--plugin-dir', pluginDir, '--resume', 'abc']);
       expect(chat.env.PM_BOARD_TOKEN).toHaveLength(64);
-      expect(chat.command.join(' ')).not.toContain(chat.env.PM_BOARD_TOKEN!);
-      const raw = readFileSync(path.join(chatDir, '.grok', 'config.toml'), 'utf8');
-      expect(raw).toContain('[mcp_servers.projectmanager]');
-      expect(raw).toContain('${PM_BOARD_TOKEN}');
-      expect(raw).not.toContain(chat.env.PM_BOARD_TOKEN);
-      expect(raw).toContain(JSON.stringify(dataDir));
+      expect(chat.env.PM_BOARD_TOKEN).not.toBe(project.env.PM_BOARD_TOKEN);
 
       const again = boardConnection(
         db,
         dataDir,
         { kind: 'session', id: 1, logPath: 'grok-chat' },
         'grok',
-        ['grok', '--trust', '--resume', 'abc'],
+        ['grok', '--plugin-dir', pluginDir, '--resume', 'abc'],
         {},
-        path.join(chatDir, '..', '11111111-1111-4111-8111-111111111111'),
+        chatDir,
       );
-      expect(again.command).toEqual(['grok', '--trust', '--resume', 'abc']);
+      expect(again.command).toEqual(['grok', '--plugin-dir', pluginDir, '--resume', 'abc']);
       expect(again.env.PM_BOARD_TOKEN).toBe(chat.env.PM_BOARD_TOKEN);
 
-      const outside = boardConnection(
+      const nonGrok = boardConnection(
         db,
         dataDir,
-        { kind: 'session', id: 1, logPath: 'grok-escape' },
+        { kind: 'session', id: 1, logPath: 'grok-custom' },
         'grok',
-        ['grok'],
+        ['other-bin'],
         {},
-        path.join(dataDir, 'orchestrators'),
       );
-      expect(outside.command).toEqual(['grok']);
-      expect(outside.env.PM_BOARD_TOKEN).toBeUndefined();
+      expect(nonGrok.command).toEqual(['other-bin']);
+      expect(nonGrok.env.PM_BOARD_TOKEN).toBeUndefined();
     } finally {
       db.close();
       rmSync(dataDir, { recursive: true, force: true });
