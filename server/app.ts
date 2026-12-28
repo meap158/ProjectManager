@@ -667,6 +667,7 @@ export function createApp(
           limit: Number.isFinite(limit) ? limit : DEFAULT_FOLDER_LIMIT,
           offset: Number(c.req.query('offset') ?? 0),
           refresh: c.req.query('refresh') === '1',
+          includeDotDirs: c.req.query('dotDirs') === '1',
           types: (c.req.query('types') ?? '')
             .split(',')
             .map((t) => t.trim())

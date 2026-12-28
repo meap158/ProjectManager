@@ -67,6 +67,7 @@ export interface FolderViewState {
   types: Exclude<TypeGroup, 'folder'>[];
   modified: ModifiedRange;
   recursive: boolean;
+  dotDirs: boolean;
 }
 
 export const DEFAULT_VIEW: FolderViewState = {
@@ -77,6 +78,7 @@ export const DEFAULT_VIEW: FolderViewState = {
   types: [],
   modified: 'any',
   recursive: false,
+  dotDirs: false,
 };
 
 const SORTS: SortKey[] = ['modified', 'name', 'size', 'type'];
@@ -85,7 +87,7 @@ const RANGES: ModifiedRange[] = ['any', 'today', '7d', '30d'];
 /** The view in the address: only what differs from the default, so links stay short. */
 export function writeViewParams(state: FolderViewState, params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);
-  for (const key of ['view', 'sort', 'order', 'q', 'types', 'mod', 'rec']) next.delete(key);
+  for (const key of ['view', 'sort', 'order', 'q', 'types', 'mod', 'rec', 'dots']) next.delete(key);
   if (state.view !== DEFAULT_VIEW.view) next.set('view', state.view);
   if (state.sort !== DEFAULT_VIEW.sort) next.set('sort', state.sort);
   if (state.descending !== defaultDescending(state.sort))
@@ -94,6 +96,7 @@ export function writeViewParams(state: FolderViewState, params: URLSearchParams)
   if (state.types.length) next.set('types', state.types.join(','));
   if (state.modified !== 'any') next.set('mod', state.modified);
   if (state.recursive) next.set('rec', '1');
+  if (state.dotDirs) next.set('dots', '1');
   return next;
 }
 
@@ -119,6 +122,7 @@ export function readViewParams(params: URLSearchParams): FolderViewState {
       ? (params.get('mod') as ModifiedRange)
       : 'any',
     recursive: params.get('rec') === '1',
+    dotDirs: params.get('dots') === '1',
   };
 }
 
@@ -218,7 +222,7 @@ export function writeSeen(projectId: number, dir: string, at: number): void {
   }
 }
 
-const VIEW_KEYS = ['view', 'sort', 'order', 'q', 'types', 'mod', 'rec'];
+const VIEW_KEYS = ['view', 'sort', 'order', 'q', 'types', 'mod', 'rec', 'dots'];
 
 /** Whether the address already says how to show the folder (then it, not the saved view, rules). */
 export const hasViewParams = (params: URLSearchParams): boolean =>

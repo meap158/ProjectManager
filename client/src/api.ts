@@ -539,10 +539,11 @@ export const api = {
     offset?: number,
     types?: string[],
     refresh = false,
+    dotDirs = false,
   ) =>
     request<FolderInfo>(
       'GET',
-      `/projects/${id}/folder-info?path=${encodeURIComponent(path)}${recursive ? '&recursive=1' : ''}${offset === undefined ? '' : `&offset=${offset}`}${types && types.length ? `&types=${encodeURIComponent(types.join(','))}` : ''}${refresh ? '&refresh=1' : ''}`,
+      `/projects/${id}/folder-info?path=${encodeURIComponent(path)}${recursive ? '&recursive=1' : ''}${offset === undefined ? '' : `&offset=${offset}`}${types && types.length ? `&types=${encodeURIComponent(types.join(','))}` : ''}${refresh ? '&refresh=1' : ''}${dotDirs ? '&dotDirs=1' : ''}`,
     ),
   projectFolder: (id: number, path: string) =>
     request<FolderListing>('GET', `/projects/${id}/tree?path=${encodeURIComponent(path)}`),

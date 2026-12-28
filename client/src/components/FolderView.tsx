@@ -133,7 +133,7 @@ export function FolderView({
   const lastReadAt = useRef(0);
   const forceRefresh = useRef(false);
   const typeKey = view.types.join(',');
-  const loadKey = `${projectId}|${dir}|${view.recursive}|${typeKey}|${reload}`;
+  const loadKey = `${projectId}|${dir}|${view.recursive}|${view.dotDirs}|${typeKey}|${reload}`;
   const [lastLoadKey, setLastLoadKey] = useState(loadKey);
   if (lastLoadKey !== loadKey) {
     setLastLoadKey(loadKey);
@@ -146,9 +146,11 @@ export function FolderView({
     morePending.current = false;
     // The list on screen stays while a new one loads (switching recursion, refreshing).
     const types = typeKey ? typeKey.split(',') : undefined;
-    const request = forceRefresh.current
-      ? api.folderInfo(projectId, dir, view.recursive, undefined, types, true)
-      : api.folderInfo(projectId, dir, view.recursive, undefined, types);
+    const fetchPage = (offset: number | undefined, refresh: boolean) =>
+      refresh || view.dotDirs
+        ? api.folderInfo(projectId, dir, view.recursive, offset, types, refresh, view.dotDirs)
+        : api.folderInfo(projectId, dir, view.recursive, offset, types);
+    const request = fetchPage(undefined, forceRefresh.current);
     request
       .then(async (next) => {
         if (!current) return;
@@ -179,7 +181,7 @@ export function FolderView({
         try {
           while (current && view.recursive && next.nextOffset !== undefined) {
             const offset = next.nextOffset;
-            const page = await api.folderInfo(projectId, dir, view.recursive, offset, types);
+            const page = await fetchPage(offset, false);
             if (!current) return;
             if (page.nextOffset !== undefined && page.nextOffset <= offset)
               throw new Error('Folder listing did not advance. Refresh to retry.');
@@ -203,7 +205,7 @@ export function FolderView({
       current = false;
       requestGeneration.current = generation + 1;
     };
-  }, [projectId, dir, view.recursive, typeKey, reload]);
+  }, [projectId, dir, view.recursive, view.dotDirs, typeKey, reload]);
 
   useEffect(() => {
     const refresh = () => {
@@ -232,13 +234,23 @@ export function FolderView({
     morePending.current = true;
     setLoadingMore(true);
     try {
-      const next = await api.folderInfo(
-        projectId,
-        dir,
-        view.recursive,
-        data.nextOffset,
-        typeKey ? typeKey.split(',') : undefined,
-      );
+      const next = view.dotDirs
+        ? await api.folderInfo(
+            projectId,
+            dir,
+            view.recursive,
+            data.nextOffset,
+            typeKey ? typeKey.split(',') : undefined,
+            false,
+            true,
+          )
+        : await api.folderInfo(
+            projectId,
+            dir,
+            view.recursive,
+            data.nextOffset,
+            typeKey ? typeKey.split(',') : undefined,
+          );
       if (generation !== requestGeneration.current) return;
       setData((previous) => {
         if (!previous) return next;
@@ -391,7 +403,8 @@ export function FolderView({
     (view.text.trim() ? 1 : 0) +
     view.types.length +
     (view.modified !== 'any' ? 1 : 0) +
-    (view.recursive ? 1 : 0);
+    (view.recursive ? 1 : 0) +
+    (view.recursive && view.dotDirs ? 1 : 0);
 
   return (
     <div className="fv" aria-busy={loading} ref={stuckTop}>
@@ -591,7 +604,11 @@ export function FolderView({
               <input
                 type="checkbox"
                 checked={view.recursive}
-                onChange={(e) => change({ recursive: e.target.checked })}
+                onChange={(e) =>
+                  change(
+                    e.target.checked ? { recursive: true } : { recursive: false, dotDirs: false },
+                  )
+                }
               />
               <span className="fv-check-box" aria-hidden="true">
                 <svg width="10" height="10" viewBox="0 0 12 12">
@@ -607,11 +624,44 @@ export function FolderView({
               </span>
               <span>Include subfolders</span>
             </label>
+            {view.recursive && (
+              <label
+                className={`fv-check${view.dotDirs ? ' is-checked' : ''}`}
+                title="Scan inside folders starting with a dot (e.g. .github, .ci-runner)"
+              >
+                <input
+                  type="checkbox"
+                  checked={view.dotDirs}
+                  onChange={(e) => change({ dotDirs: e.target.checked })}
+                />
+                <span className="fv-check-box" aria-hidden="true">
+                  <svg width="10" height="10" viewBox="0 0 12 12">
+                    <path
+                      d="M2.5 6.2l2.4 2.3 4.6-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span>Dot folders</span>
+              </label>
+            )}
             <button
               type="button"
               className="btn fv-reset"
               disabled={!active}
-              onClick={() => change({ text: '', types: [], modified: 'any', recursive: false })}
+              onClick={() =>
+                change({
+                  text: '',
+                  types: [],
+                  modified: 'any',
+                  recursive: false,
+                  dotDirs: false,
+                })
+              }
             >
               Clear filters
             </button>

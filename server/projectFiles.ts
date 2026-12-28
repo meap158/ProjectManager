@@ -164,9 +164,11 @@ export async function folderInfo(
     offset?: number;
     types?: string[];
     refresh?: boolean;
+    includeDotDirs?: boolean;
   } = {},
 ): Promise<FolderInfo> {
   const recursive = options.recursive === true;
+  const includeDotDirs = options.includeDotDirs === true;
   const limit = Math.max(1, Math.min(MAX_FOLDER_LIMIT, options.limit ?? DEFAULT_FOLDER_LIMIT));
   const offset = Number.isSafeInteger(options.offset) && options.offset! > 0 ? options.offset! : 0;
   const filter = new Set((options.types ?? []).filter((t) => KNOWN_TYPES.has(t)));
@@ -193,6 +195,7 @@ export async function folderInfo(
     options.refresh === true,
     [...filter].sort().join(','),
     (name) => passes(name, false),
+    includeDotDirs,
   );
   const hitMax = !snapshot.complete;
   const walked = snapshot.scanned + (hitMax ? 1 : 0);

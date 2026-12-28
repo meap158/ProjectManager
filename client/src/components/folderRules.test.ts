@@ -55,6 +55,21 @@ describe('typeGroupOf', () => {
   });
 });
 
+describe('dotDirs view state', () => {
+  it('defaults off and round-trips dots=1 in URL params', () => {
+    expect(DEFAULT_VIEW.dotDirs).toBe(false);
+    expect(readViewParams(new URLSearchParams()).dotDirs).toBe(false);
+    expect(writeViewParams(state(), new URLSearchParams()).has('dots')).toBe(false);
+    const written = writeViewParams(
+      state({ recursive: true, dotDirs: true }),
+      new URLSearchParams(),
+    );
+    expect(written.get('dots')).toBe('1');
+    expect(hasViewParams(new URLSearchParams('dots=1'))).toBe(true);
+    expect(readViewParams(written).dotDirs).toBe(true);
+  });
+});
+
 describe('canPreviewImage', () => {
   it('allows what browsers draw, and refuses raw photos and editor files', () => {
     for (const ext of [

@@ -30,8 +30,9 @@ export function folderSnapshot(
   fresh: boolean,
   filterKey = '',
   includeFile: (name: string) => boolean = () => true,
+  includeDotDirs = false,
 ): Promise<Snapshot> {
-  const scope = JSON.stringify([root, dir, recursive, filterKey]);
+  const scope = JSON.stringify([root, dir, recursive, filterKey, includeDotDirs]);
   const end = (Math.floor(offset / FOLDER_WALK_BATCH) + 1) * FOLDER_WALK_BATCH;
   const cached = snapshots.get(scope);
   const entry: Walk =
@@ -41,7 +42,7 @@ export function folderSnapshot(
           until: Infinity,
           end: 0,
           pending: Promise.resolve({ entries: [], scanned: 0, complete: false }),
-          batches: scan(root, dir, recursive, includeFile),
+          batches: scan(root, dir, recursive, includeFile, includeDotDirs),
         };
   snapshots.delete(scope);
   snapshots.set(scope, entry);
@@ -127,6 +128,7 @@ async function* scan(
   dir: string,
   recursive: boolean,
   includeFile: (name: string) => boolean,
+  includeDotDirs: boolean,
 ): AsyncGenerator<Snapshot> {
   const entries: Snapshot['entries'] = [];
   const queue = [dir];
@@ -178,7 +180,10 @@ async function* scan(
           isDir &&
           (lower === '.worktrees' ||
             (lower === 'worktrees' && path.basename(current).toLowerCase() === '.claude'));
-        const skipped = checkouts || (isIgnored && GENERATED_DIRS.has(lower));
+        const skipped =
+          checkouts ||
+          (isIgnored && GENERATED_DIRS.has(lower)) ||
+          (!includeDotDirs && isDir && entry.name.startsWith('.'));
         if (isDir && recursive && entry.name !== 'node_modules' && !skipped)
           children.push({ abs, changed: info.mtimeMs, late: isIgnored });
         entries.push({

@@ -98,3 +98,40 @@ it('does not walk into linked worktrees or git-ignored folders, but still lists 
   const direct = await folderSnapshot(root, inside, true, 0, true);
   expect(direct.entries.map(({ item }) => item.path)).toContain('.worktrees/feature/logo.png');
 });
+
+it('skips entering dot folders by default and enters them when includeDotDirs is enabled', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-snapshot-dot-'));
+  mkdirSync(path.join(root, '.ci-runner', 'temp'), { recursive: true });
+  writeFileSync(path.join(root, '.ci-runner', 'temp', 'cup.svg'), '<svg/>');
+  mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
+  writeFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'name: ci');
+  mkdirSync(path.join(root, 'src'), { recursive: true });
+  writeFileSync(path.join(root, 'src', 'index.ts'), 'export {};');
+
+  const withoutDots = await folderSnapshot(root, root, true, 0, false, '', () => true, false);
+  const defaultPaths = withoutDots.entries.map(({ item }) => item.path);
+  expect(defaultPaths).toContain('src/index.ts');
+  expect(defaultPaths).toContain('.ci-runner');
+  expect(defaultPaths).toContain('.github');
+  expect(defaultPaths.some((p) => p.startsWith('.ci-runner/'))).toBe(false);
+  expect(defaultPaths.some((p) => p.startsWith('.github/'))).toBe(false);
+
+  const withDots = await folderSnapshot(root, root, true, 0, false, '', () => true, true);
+  const allPaths = withDots.entries.map(({ item }) => item.path);
+  expect(allPaths).toContain('.ci-runner/temp/cup.svg');
+  expect(allPaths).toContain('.github/workflows/ci.yml');
+  expect(withDots).not.toBe(withoutDots);
+
+  // Opening a dot folder directly still lists its contents even with includeDotDirs off.
+  const direct = await folderSnapshot(
+    root,
+    path.join(root, '.ci-runner'),
+    true,
+    0,
+    false,
+    '',
+    () => true,
+    false,
+  );
+  expect(direct.entries.map(({ item }) => item.path)).toContain('.ci-runner/temp/cup.svg');
+});
