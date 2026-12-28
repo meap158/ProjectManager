@@ -175,26 +175,46 @@ export function antigravityConversationFile(id: string, home = os.homedir()): st
   return null;
 }
 
+const HISTORY_CHUNK_BYTES = 256 * 1024;
+
 /** Newer CLI metadata omits the workspace. History must bind this exact ID, never the latest. */
 function historyWorkspace(file: string): string | null {
   const history = path.join(path.dirname(path.dirname(file)), 'history.jsonl');
   const id = path.basename(file, '.db');
   let fd: number | undefined;
   try {
-    const size = statSync(history).size;
-    const length = Math.min(size, 2_000_000);
-    const bytes = Buffer.alloc(length);
+    let pos = statSync(history).size;
+    let tail: Buffer = Buffer.alloc(0);
     fd = openSync(history, 'r');
-    readSync(fd, bytes, 0, length, size - length);
-    const lines = bytes.toString('utf8').split(/\r?\n/);
-    if (size > length) lines.shift();
-    for (let i = lines.length - 1; i >= 0; i--) {
-      try {
-        const entry = JSON.parse(lines[i]!) as { conversationId?: unknown; workspace?: unknown };
-        if (entry.conversationId === id && typeof entry.workspace === 'string')
-          return entry.workspace;
-      } catch {
-        // Partial trailing writes and unrelated malformed records do not bind a conversation.
+    while (pos > 0) {
+      const length = Math.min(pos, HISTORY_CHUNK_BYTES);
+      pos -= length;
+      const chunk = Buffer.alloc(length);
+      readSync(fd, chunk, 0, length, pos);
+      const data = tail.length ? Buffer.concat([chunk, tail]) : chunk;
+      let start = 0;
+      if (pos > 0) {
+        const nl = data.indexOf(10);
+        if (nl === -1) {
+          tail = data;
+          continue;
+        }
+        tail = data.subarray(0, nl);
+        start = nl + 1;
+      } else {
+        tail = Buffer.alloc(0);
+      }
+      const lines = data.subarray(start).toString('utf8').split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]!;
+        if (!line.includes(id)) continue;
+        try {
+          const entry = JSON.parse(line) as { conversationId?: unknown; workspace?: unknown };
+          if (entry.conversationId === id && typeof entry.workspace === 'string')
+            return entry.workspace;
+        } catch {
+          // Partial trailing writes and unrelated malformed records do not bind a conversation.
+        }
       }
     }
   } catch {

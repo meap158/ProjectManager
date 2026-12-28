@@ -338,4 +338,42 @@ describe('Antigravity transcripts', () => {
       rmSync(subHome, { recursive: true, force: true });
     }
   });
+
+  it('finds history bindings older than the trailing read chunk', async () => {
+    const bigHome = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-big-hist-'));
+    try {
+      const convId = '7b91a3b2-1e71-4f2f-b58f-463b12c2c41e';
+      const rootDir = path.join(bigHome, 'project');
+      const convDir = path.join(bigHome, '.gemini', 'antigravity-cli', 'conversations');
+      const historyFile = path.join(convDir, '..', 'history.jsonl');
+      mkdirSync(convDir, { recursive: true });
+      const bigDb = new DatabaseSync(path.join(convDir, `${convId}.db`));
+      bigDb.exec(
+        'CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);',
+      );
+      bigDb
+        .prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)')
+        .run('main', encode([[6, convId]]));
+      bigDb.prepare('INSERT INTO steps VALUES (?, ?, ?)').run(1, 14, user('Older history match'));
+      bigDb.close();
+      const filler =
+        JSON.stringify({ conversationId: 'other', workspace: rootDir, display: 'x'.repeat(2048) }) +
+        '\n';
+      writeFileSync(
+        historyFile,
+        JSON.stringify({ conversationId: convId, workspace: rootDir }) + '\n' + filler.repeat(1200),
+      );
+      const res = await readProviderTranscript(
+        'antigravity',
+        JSON.stringify(['agy', '--conversation', convId]),
+        rootDir,
+        undefined,
+        bigHome,
+      );
+      expect(res.supported).toBe(true);
+      expect(res.items.map((i) => i.text)).toEqual(['Older history match']);
+    } finally {
+      rmSync(bigHome, { recursive: true, force: true });
+    }
+  });
 });
