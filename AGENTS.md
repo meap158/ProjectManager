@@ -189,6 +189,12 @@ anything.
 
 ## Gotchas
 
+- Files recursive walk (`server/folderSnapshot.ts`): it lists but never enters `.worktrees`, `.claude/worktrees`,
+  any folder holding a `.git` file (a linked worktree) and generated folders git ignores (`target`, `dist`,
+  `.next`, `.cache`...), and it walks other git-ignored folders (Research, References) last. Batches are 5,000
+  entries so the first page is quick. Without this a Rust `target` or TiemNet's checkouts took minutes and
+  listed every image once per branch. The checked-out folder is the only source.
+
 - PM-1593: a server killed mid-copy (a restart while a Codex account switch copies a rollout) leaves
   `<rollout>.jsonl.<uuid>.tmp` files, each up to gigabytes, inside saved logins. `pruneOrphanTempCopies`
   (`codexAccounts.ts`) removes those older than an hour, at startup and hourly, only inside saved

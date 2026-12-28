@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,4 +58,43 @@ it('retains a deep walk for its continuation pages', async () => {
   // Model a deep metadata result without creating 60,000 fixture files.
   first.entries.length = 60_001;
   expect(await folderSnapshot(root, root, true, 62_000, false)).toBe(first);
+});
+
+it('does not walk into linked worktrees or git-ignored folders, but still lists them', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-snapshot-wt-'));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  writeFileSync(path.join(root, '.gitignore'), 'target/\nResearch/\n');
+  mkdirSync(path.join(root, 'src'));
+  writeFileSync(path.join(root, 'src', 'main.rs'), 'fn main() {}');
+  mkdirSync(path.join(root, 'Research'));
+  writeFileSync(path.join(root, 'Research', 'shot.png'), 'png');
+  mkdirSync(path.join(root, 'target', 'debug'), { recursive: true });
+  writeFileSync(path.join(root, 'target', 'debug', 'big.bin'), 'x');
+  // A linked worktree keeps a `.git` file pointing back at the repository.
+  mkdirSync(path.join(root, 'elsewhere'));
+  writeFileSync(path.join(root, 'elsewhere', '.git'), 'gitdir: ../.git/worktrees/e');
+  writeFileSync(path.join(root, 'elsewhere', 'copy.png'), 'png');
+  mkdirSync(path.join(root, '.worktrees', 'feature', 'src'), { recursive: true });
+  writeFileSync(path.join(root, '.worktrees', 'feature', '.git'), 'gitdir: ../../.git/worktrees/f');
+  writeFileSync(path.join(root, '.worktrees', 'feature', 'src', 'main.rs'), 'old copy');
+  writeFileSync(path.join(root, '.worktrees', 'feature', 'logo.png'), 'png');
+
+  const snapshot = await folderSnapshot(root, root, true, 0, true);
+  const paths = snapshot.entries.map(({ item }) => item.path);
+  expect(paths).toContain('src/main.rs');
+  expect(paths).toContain('target'); // Listed, and marked, but not entered.
+  expect(snapshot.entries.find(({ item }) => item.path === 'target')?.item.ignored).toBe(true);
+  expect(paths.some((p) => p.startsWith('target/'))).toBe(false);
+  expect(paths).toContain('.worktrees'); // The container shows as a folder, closed.
+  expect(paths).toContain('elsewhere'); // A linked worktree outside it shows too, closed.
+  expect(paths.some((p) => p.startsWith('elsewhere/'))).toBe(false);
+  expect(paths.some((p) => p.startsWith('.worktrees/feature/'))).toBe(false);
+  expect(paths.filter((p) => p.endsWith('main.rs'))).toEqual(['src/main.rs']);
+  // An ignored folder kept on purpose is still walked, after the tracked files.
+  expect(paths.indexOf('Research/shot.png')).toBeGreaterThan(paths.indexOf('src/main.rs'));
+
+  // Opening the worktree directly browses it: only a walk that starts elsewhere skips it.
+  const inside = path.join(root, '.worktrees', 'feature');
+  const direct = await folderSnapshot(root, inside, true, 0, true);
+  expect(direct.entries.map(({ item }) => item.path)).toContain('.worktrees/feature/logo.png');
 });
