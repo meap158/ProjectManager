@@ -275,4 +275,67 @@ describe('Antigravity transcripts', () => {
     );
     expect(unrelated.supported).toBe(false);
   });
+
+  it('verifies a subfolder conversation resumed from the session folder via exact history ID', async () => {
+    const subHome = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-sub-'));
+    try {
+      const subConv = '8a91a3b2-1e71-4f2f-b58f-463b12c2c41d';
+      const rootDir = path.join(subHome, 'project');
+      const taskDir = path.join(rootDir, '.temp', 'tasks', 'garden');
+      const siblingDir = path.join(subHome, 'project-other');
+      const convDir = path.join(subHome, '.gemini', 'antigravity-cli', 'conversations');
+      const historyFile = path.join(convDir, '..', 'history.jsonl');
+      mkdirSync(convDir, { recursive: true });
+      const subFile = path.join(convDir, `${subConv}.db`);
+      const subDb = new DatabaseSync(subFile);
+      subDb.exec(
+        'CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);',
+      );
+      subDb
+        .prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)')
+        .run('main', encode([[1, [[1, pathToFileURL(taskDir).href]]]]));
+      subDb.prepare('INSERT INTO steps VALUES (?, ?, ?)').run(1, 14, user('Subfolder task'));
+      subDb.close();
+      const subResume = JSON.stringify(['agy', '--conversation', subConv]);
+      const readAt = (folder: string) =>
+        readProviderTranscript('antigravity', subResume, folder, undefined, subHome);
+
+      // Without matching history binding, a parent folder cannot read a subfolder conversation.
+      expect((await readAt(rootDir)).supported).toBe(false);
+
+      // With history binding this exact conversation ID to the parent folder, it verifies.
+      writeFileSync(
+        historyFile,
+        JSON.stringify({ conversationId: subConv, workspace: rootDir }) + '\n',
+      );
+      const ok = await readAt(rootDir);
+      expect(ok.supported).toBe(true);
+      expect(ok.items.map((i) => i.text)).toEqual(['Subfolder task']);
+
+      // A sibling with the same prefix stays rejected even if history claims it.
+      writeFileSync(
+        historyFile,
+        JSON.stringify({ conversationId: subConv, workspace: siblingDir }) + '\n',
+      );
+      expect((await readAt(siblingDir)).supported).toBe(false);
+
+      // A foreign primary workspace stays rejected even if a secondary workspace is inside cwd.
+      const foreignDir = path.join(subHome, 'foreign');
+      const update = new DatabaseSync(subFile);
+      update.prepare('UPDATE trajectory_metadata_blob SET data = ?').run(
+        encode([
+          [1, [[1, pathToFileURL(foreignDir).href]]],
+          [1, [[1, pathToFileURL(taskDir).href]]],
+        ]),
+      );
+      update.close();
+      writeFileSync(
+        historyFile,
+        JSON.stringify({ conversationId: subConv, workspace: rootDir }) + '\n',
+      );
+      expect((await readAt(rootDir)).supported).toBe(false);
+    } finally {
+      rmSync(subHome, { recursive: true, force: true });
+    }
+  });
 });

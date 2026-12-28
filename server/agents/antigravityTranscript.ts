@@ -222,13 +222,25 @@ function normalizeWorkspaceCandidate(raw: string): string | null {
   }
 }
 
+function isWithin(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 /** Collects every workspace folder recorded on this conversation (multi-workspace and history). */
-function conversationWorkspaces(metaData: Uint8Array | undefined, file: string): Set<string> {
+function conversationWorkspaces(
+  metaData: Uint8Array | undefined,
+  file: string,
+  target: string,
+): Set<string> {
   const workspaces = new Set<string>();
-  const add = (value: string | null | undefined) => {
+  const primary = new Set<string>();
+  const add = (value: string | null | undefined, isPrimary = false) => {
     if (!value) return;
     const normalized = normalizeWorkspaceCandidate(value);
-    if (normalized) workspaces.add(normalized);
+    if (!normalized) return;
+    workspaces.add(normalized);
+    if (isPrimary) primary.add(normalized);
   };
   if (metaData) {
     const decoded = decodeMessage(Buffer.from(metaData));
@@ -236,13 +248,24 @@ function conversationWorkspaces(metaData: Uint8Array | undefined, file: string):
       if (!Buffer.isBuffer(entry)) continue;
       const sub = decodeMessage(entry);
       if (!sub) continue;
-      add(text(sub, 1));
-      add(text(sub, 2));
+      const isPrimary = primary.size === 0;
+      add(text(sub, 1), isPrimary);
+      add(text(sub, 2), isPrimary);
     }
   }
-  // History only fills in when the metadata names no workspace: an explicit mismatch is never
-  // overridden by it (PM-522).
-  if (!workspaces.size) add(historyWorkspace(file));
+  if (!workspaces.size) {
+    // History fills in when metadata names no workspace (PM-522).
+    add(historyWorkspace(file));
+  } else if (!workspaces.has(target)) {
+    // A conversation begun in a subfolder of this session folder (e.g. a task checkout) and
+    // resumed here keeps its original DB metadata; accept it only when history binds this exact
+    // conversation ID to the session folder. Foreign metadata is never overridden (PM-522).
+    const fromHistory = historyWorkspace(file);
+    const normalized = fromHistory ? normalizeWorkspaceCandidate(fromHistory) : null;
+    if (normalized === target && [...primary].some((ws) => isWithin(ws, target))) {
+      workspaces.add(normalized);
+    }
+  }
   return workspaces;
 }
 
@@ -253,7 +276,7 @@ export function readAntigravity(file: string, cwd: string, limit = 600): ChatIte
     const meta = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get() as
       { data: Uint8Array } | undefined;
     const target = path.resolve(cwd).toLowerCase();
-    const workspaces = conversationWorkspaces(meta?.data, file);
+    const workspaces = conversationWorkspaces(meta?.data, file, target);
     if (!workspaces.has(target)) return null;
     const rows = db
       .prepare(
