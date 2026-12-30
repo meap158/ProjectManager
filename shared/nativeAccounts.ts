@@ -30,4 +30,6 @@ export interface NativeAccountsState {
   defaultAccount?: NativeAccount | null;
   /** Grok only: automatic rotation when the login in use runs out of credits (PM-412). */
   autoSwitch?: boolean;
+  /** True while a background usage/token refresh is in progress. */
+  refreshing?: boolean;
 }

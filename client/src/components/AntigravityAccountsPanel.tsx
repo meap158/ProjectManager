@@ -90,6 +90,7 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
     [],
     (v): v is string[] => Array.isArray(v) && v.every((id) => typeof id === 'string'),
   );
+  const isRefreshing = Boolean(state?.refreshing);
   useEffect(() => {
     let mounted = true;
     let revision = 0;
@@ -117,6 +118,28 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
       stop();
     };
   }, [isGrok, methods, title]);
+  // Follow a background Antigravity token/usage refresh promptly instead of waiting 60 s.
+  useEffect(() => {
+    if (isGrok || !isRefreshing) return;
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const follow = async () => {
+      if (!mounted || acting.current || document.visibilityState === 'hidden') return;
+      const actionAtStart = actionRevision.current;
+      try {
+        const next = await methods.get();
+        if (mounted && !acting.current && actionAtStart === actionRevision.current) setState(next);
+        if (mounted && next.refreshing) timer = setTimeout(() => void follow(), 3000);
+      } catch {
+        // The main poll handles errors.
+      }
+    };
+    timer = setTimeout(() => void follow(), 3000);
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+    };
+  }, [isGrok, isRefreshing, methods]);
   const act = useCallback(async (fn: () => Promise<NativeAccountsState>) => {
     if (acting.current) return;
     acting.current = true;
@@ -167,7 +190,9 @@ export function NativeAccountsPanel({ providerId }: { providerId: 'antigravity' 
             : a?.usageStatus === 'expired' && a.renewable
               ? isGrok
                 ? 'Access token expired; refreshing usage renews it via Grok unless the refresh token was revoked.'
-                : 'Access token expired; refreshing usage renews it via agy unless the refresh token was revoked.'
+                : state?.refreshing
+                  ? 'Renewing access token via agy...'
+                  : 'Access token expired; refreshing usage renews it via agy unless the refresh token was revoked.'
               : a?.usageStatus === 'expired'
                 ? `Login expired: sign in with ${isGrok ? 'grok' : 'agy'}, then save the login again`
                 : a?.usageStatus === 'unavailable'

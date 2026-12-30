@@ -531,3 +531,88 @@ it('reads only the Gemini group of agy usage, not the Claude and GPT one', () =>
   // No Gemini group reported: fall back to what agy did report.
   expect(parseAgyUsageOutput(output([other]), Date.UTC(2026, 11, 13))?.usage.weekly).toBe(50);
 });
+
+it('updates the stale unified keyring entry when refreshing the active account and reports refreshing state', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-uni-renew-'));
+  dirs.push(root);
+  const expiredDoc = JSON.parse(credential('active@example.com'));
+  expiredDoc.token.expiry = '2020-01-01T00:00:00Z';
+  let plain: string | null = JSON.stringify(expiredDoc);
+  let unified: string | null = JSON.stringify({
+    token: { access_token: 'old-u', refresh_token: 'r', expiry: '2020-01-01T00:00:00Z' },
+    unified: true,
+    id_token_email: 'active@example.com',
+  });
+  const renewed = credential('active@example.com');
+  const writeUnified = vi.fn(async (raw: string) => {
+    unified = raw;
+  });
+  const store = {
+    read: vi.fn(async () => plain),
+    write: vi.fn(async (raw: string) => {
+      plain = raw;
+    }),
+    readUnified: vi.fn(async () => unified),
+    writeUnified,
+  };
+  let releaseProbe!: () => void;
+  const cliUsage = vi.fn(
+    () =>
+      new Promise<{
+        status: 'fresh';
+        renewedRaw: string;
+        usage: { fiveHour: number; weekly: number; updatedAt: string };
+      }>((resolve) => {
+        releaseProbe = () =>
+          resolve({
+            status: 'fresh',
+            renewedRaw: renewed,
+            usage: { fiveHour: 12, weekly: 25, updatedAt: new Date().toISOString() },
+          });
+      }),
+  );
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+    fetch,
+    cliUsage,
+  );
+  await service.saveCurrent();
+
+  // state(true) starts a background refresh and reports refreshing immediately.
+  const first = await service.state(true);
+  expect(first.refreshing).toBe(true);
+  await vi.waitFor(() => expect(cliUsage).toHaveBeenCalledTimes(1));
+  releaseProbe();
+  await vi.waitFor(async () => expect((await service.state()).refreshing).toBeUndefined());
+
+  expect(writeUnified).toHaveBeenCalledTimes(1);
+  expect(Date.parse(JSON.parse(unified!).token.expiry)).toBeGreaterThan(Date.now());
+  const after = await service.state();
+  expect(after.accounts[0]?.usageStatus).toBe('fresh');
+});
+
+it('stops marking an expired login as renewable after agy confirms the refresh token failed', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pm-agy-revoked-'));
+  dirs.push(root);
+  const expiredDoc = JSON.parse(credential('revoked@example.com'));
+  expiredDoc.token.expiry = '2020-01-01T00:00:00Z';
+  const expiredRaw = JSON.stringify(expiredDoc);
+  const store = {
+    read: vi.fn(async () => expiredRaw),
+    write: vi.fn(async () => undefined),
+  };
+  const service = new NativeAntigravityAccounts(
+    path.join(root, 'data'),
+    path.join(root, 'home'),
+    store,
+    fetch,
+    vi.fn(async () => ({ status: 'expired' as const })),
+  );
+  const saved = await service.saveCurrent();
+  expect(saved.accounts[0]).toMatchObject({ usageStatus: 'expired', renewable: true });
+  const refreshed = await service.refresh();
+  expect(refreshed.accounts[0]?.usageStatus).toBe('expired');
+  expect(refreshed.accounts[0]?.renewable).toBeUndefined();
+});

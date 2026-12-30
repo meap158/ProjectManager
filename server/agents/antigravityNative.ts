@@ -286,6 +286,7 @@ export class NativeAntigravityAccounts {
       typeof parsed.token.refresh_token === 'string' && parsed.token.refresh_token.length > 0;
     const expired =
       !expiry || !Number.isFinite(Date.parse(expiry)) || Date.parse(expiry) <= Date.now();
+    const confirmedRevoked = report?.usageStatus === 'expired' && !report.renewable;
     const generic =
       !saved ||
       saved.name === 'Antigravity account' ||
@@ -304,7 +305,7 @@ export class NativeAntigravityAccounts {
         : report?.usageStatus === 'fresh' && !usageIsFresh(report.usage.updatedAt)
           ? 'stale'
           : (report?.usageStatus ?? 'not_loaded'),
-      ...(expired && renewable ? { renewable: true } : {}),
+      ...(expired && renewable && !confirmedRevoked ? { renewable: true } : {}),
       ...(!expired && report?.usageNote ? { usageNote: report.usageNote } : {}),
     };
   }
@@ -363,8 +364,10 @@ export class NativeAntigravityAccounts {
         };
       }
     });
+    let triggeredRefresh = false;
     if (refreshStale && !this.busy && !usageIsFresh(new Date(this.lastRefresh).toISOString())) {
       this.lastRefresh = Date.now();
+      triggeredRefresh = true;
       void this.refresh().catch(() => undefined);
     }
     return {
@@ -379,6 +382,7 @@ export class NativeAntigravityAccounts {
             active: true,
           }
         : null,
+      ...(this.busy || triggeredRefresh ? { refreshing: true } : {}),
     };
   }
   private async exclusive(fn: () => Promise<AntigravityAccountsState>) {
@@ -592,6 +596,33 @@ export class NativeAntigravityAccounts {
                     if (liveNow && this.owner(liveNow) === this.owner(raw)) {
                       await this.store.write(probe.renewedRaw);
                       this.atomic(this.tokenFile, probe.renewedRaw);
+                      if (this.store.writeUnified) {
+                        const email = identity(probe.renewedRaw).email.toLowerCase();
+                        const renewedExpiry = Date.parse(
+                          parseAgyCredential(probe.renewedRaw).token.expiry ?? '',
+                        );
+                        const unified = this.store.readUnified
+                          ? await this.store.readUnified().catch(() => null)
+                          : null;
+                        let unifiedParsed: ReturnType<typeof parseAgyCredential> | null = null;
+                        try {
+                          unifiedParsed = unified ? parseAgyCredential(unified) : null;
+                        } catch {
+                          unifiedParsed = null;
+                        }
+                        const unifiedEmail = unifiedParsed?.id_token_email?.toLowerCase() ?? '';
+                        const unifiedExpiry = Date.parse(unifiedParsed?.token.expiry ?? '');
+                        const shouldUpdateUnified =
+                          !unified ||
+                          (email &&
+                            unifiedEmail === email &&
+                            Number.isFinite(renewedExpiry) &&
+                            (!Number.isFinite(unifiedExpiry) || unifiedExpiry < renewedExpiry));
+                        if (shouldUpdateUnified) {
+                          await this.store.writeUnified(this.synthUnified(probe.renewedRaw));
+                          await this.captureUnified(probe.renewedRaw, true);
+                        }
+                      }
                     }
                   }
                   raw = probe.renewedRaw;
